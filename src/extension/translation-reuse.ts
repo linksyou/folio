@@ -143,7 +143,9 @@ export class TranslationReuse {
       let item = this.inFlight.get(shareKey);
       if (!item) {
         const version = ++this.sequence;
-        item = { key, shareKey, origin: request.origin, text: block.text, id: crypto.randomUUID(), version, subscribers: new Map() };
+        // Item ids only need to be unique within this provider group. Short ids
+        // reduce generated tokens before the first text in a structured stream.
+        item = { key, shareKey, origin: request.origin, text: block.text, id: String(created.length + 1), version, subscribers: new Map() };
         this.inFlight.set(shareKey, item);
         created.push(item);
       }

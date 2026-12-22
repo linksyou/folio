@@ -37,6 +37,21 @@ function addProvider(trace: PerformanceTrace) {
     event("host", "batch.end", 90090, { completed: true, cancelled: false }, id));
 }
 
+test("click to first screen includes startup and only the initial complete cohort in one page clock", () => {
+  const trace = fixture();
+  const command = event("page", "ui.commandReceived", 96, { clockValid: true, clickToCommandMs: 25 });
+  trace.page!.push(command, event("page", "reading.completed", 220, { ...counts, epoch: 2, durationMs: 10 }));
+  assert.equal(summarizePerformance(trace).metrics.clickToFirstScreen.ms, 129);
+  command.values!.clockValid = false;
+  assert.equal(summarizePerformance(trace).metrics.clickToFirstScreen.ms, null);
+  command.values!.clockValid = true;
+  command.clockId = undefined;
+  assert.equal(summarizePerformance(trace).metrics.clickToFirstScreen.ms, null);
+  command.clockId = "page-clock";
+  trace.page![5].stage = "reading.interrupted";
+  assert.equal(summarizePerformance(trace).metrics.clickToFirstScreen.status, "censored");
+});
+
 test("durations stay in their own clock, including linked provider jobs", () => {
   const trace = fixture(); addBatch(trace, "one"); addProvider(trace);
   const report = summarizePerformance(trace);

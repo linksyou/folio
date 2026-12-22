@@ -10,6 +10,11 @@ export interface TranslationCacheEntry {
   bytes: number;
 }
 
+type CacheMetadata = Omit<TranslationCacheEntry, "text">;
+function metadata({ key, origin, bytes, createdAt, accessedAt }: TranslationCacheEntry): CacheMetadata {
+  return { key, origin, bytes, createdAt, accessedAt };
+}
+
 export interface TranslationCacheStore {
   get(key: string): Promise<TranslationCacheEntry | undefined>;
   getMany?(keys: string[]): Promise<Array<TranslationCacheEntry | undefined>>;
@@ -50,7 +55,8 @@ class IndexedDbTranslationCacheStore implements TranslationCacheStore {
   private async transaction<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const database = await this.open();
     return new Promise<T>((resolve, reject) => {
-      const transaction = database.transaction("translations", mode);
+      // This store is a replaceable cache. A disk sync is not needed for each paragraph.
+      const transaction = database.transaction("translations", mode, { durability: "relaxed" });
       const timer = setTimeout(() => {
         try { transaction.abort(); } catch { /* Completion may already be queued. */ }
         reject(new Error("Cache transaction timed out"));
@@ -111,6 +117,9 @@ export class TranslationCache {
   private unavailable = false;
   private readonly hot = new Map<string, TranslationCacheEntry>();
   private readonly touches = new Map<string, TranslationCacheEntry>();
+  // A single extension worker owns all mutations. Retain only size and LRU
+  // metadata after the first scan, never a second copy of the translation text.
+  private catalog?: Map<string, CacheMetadata>;
 
   constructor(options: TranslationCacheOptions = {}) {
     this.store = options.store ?? new IndexedDbTranslationCacheStore();
@@ -146,7 +155,8 @@ export class TranslationCache {
     return this.operation(new Map<string, string>(), async () => {
       // Snapshot this batch before LRU promotion can evict a later hot hit.
       const available = new Map(keys.map(key => [key, this.hot.get(key)]));
-      const missing = [...available.keys()].filter(key => !available.get(key));
+      const missing = [...available.keys()].filter(key => !available.get(key)
+        && (!(this.store instanceof IndexedDbTranslationCacheStore) || !this.catalog || this.catalog.has(key)));
       const loaded = this.store.getMany ? await this.store.getMany(missing) : await Promise.all(missing.map(key => this.store.get(key)));
       missing.forEach((key, index) => available.set(key, loaded[index]));
       const result = new Map<string, string>();
@@ -179,7 +189,14 @@ export class TranslationCache {
         return bytes <= this.maxBytes ? [{ ...entry, createdAt: now, accessedAt: now, bytes }] : [];
       });
       if (accepted.length) await this.store.write(accepted);
-      for (const entry of accepted) this.hot.delete(entry.key);
+      for (const entry of accepted) {
+        this.hot.delete(entry.key);
+        this.catalog?.set(entry.key, metadata(entry));
+        if (this.store instanceof IndexedDbTranslationCacheStore) {
+          this.hot.set(entry.key, entry);
+          if (this.hot.size > 256) this.hot.delete(this.hot.keys().next().value!);
+        }
+      }
       await this.prune();
     });
   }
@@ -189,7 +206,10 @@ export class TranslationCache {
       for (const [key, entry] of this.hot) if (origin === undefined || entry.origin === origin) this.hot.delete(key);
       for (const [key, entry] of this.touches) if (origin === undefined || entry.origin === origin) this.touches.delete(key);
       const entries = await this.store.all();
-      await this.store.delete(entries.filter((entry) => origin === undefined || entry.origin === origin).map((entry) => entry.key));
+      const remove = entries.filter(entry => origin === undefined || entry.origin === origin).map(entry => entry.key);
+      await this.store.delete(remove);
+      this.catalog = new Map(entries.map(entry => [entry.key, metadata(entry)]));
+      for (const key of remove) this.catalog.delete(key);
     }, true);
   }
 
@@ -203,11 +223,12 @@ export class TranslationCache {
     });
   }
 
-  private async prune(): Promise<TranslationCacheEntry[]> {
+  private async prune(): Promise<CacheMetadata[]> {
     await this.flushTouches();
     const now = this.now();
-    const entries = (await this.store.all()).sort((a, b) => b.accessedAt - a.accessedAt || b.createdAt - a.createdAt);
-    const retained: TranslationCacheEntry[] = [];
+    this.catalog ??= new Map((await this.store.all()).map(entry => [entry.key, metadata(entry)]));
+    const entries = [...this.catalog.values()].sort((a, b) => b.accessedAt - a.accessedAt || b.createdAt - a.createdAt);
+    const retained: CacheMetadata[] = [];
     const discarded: string[] = [];
     let bytes = 0;
     for (const entry of entries) {
@@ -216,7 +237,10 @@ export class TranslationCache {
     }
     if (discarded.length) {
       await this.store.delete(discarded);
-      for (const key of discarded) this.hot.delete(key);
+      for (const key of discarded) {
+        this.hot.delete(key);
+        this.catalog.delete(key);
+      }
     }
     return retained;
   }
@@ -224,6 +248,7 @@ export class TranslationCache {
   private async flushTouches(): Promise<void> {
     if (!this.touches.size) return;
     await this.store.write([...this.touches.values()]);
+    for (const entry of this.touches.values()) this.catalog?.set(entry.key, metadata(entry));
     this.touches.clear();
   }
 }

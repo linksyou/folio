@@ -234,17 +234,23 @@ async function cacheCapacityRegression() {
 }
 
 async function benchmark(scroll: boolean) {
+  const waitForProvider = window.folioProviderDelay ?? delay;
   reset(`<main>${Array.from({ length: 12 }, (_, i) => `<p style="min-height:220px; margin:0 0 12px">Paragraph ${i + 1}. ${sample.repeat(9)}</p>`).join('')}</main>`);
   const cache = new TranslationCache();
   await cache.clear();
   let providerCalls = 0;
   let sequence = 0;
+  let start = 0;
+  let dispatchMs: number | null = null;
+  let mockPreviewMs: number | null = null;
   const reuse = new TranslationReuse(cache, {
     async translate(request, progress) {
       providerCalls++;
-      await delay(12);
+      dispatchMs ??= performance.now() - start;
+      await waitForProvider(12);
+      mockPreviewMs ??= performance.now() - start;
       progress(request.blocks.map(b => ({ id: b.id, text: `预览 ${b.text.slice(0, 45)}` })));
-      await delay(13);
+      await waitForProvider(13);
       return request.blocks.map(b => ({ id: b.id, text: `译文 ${b.text.slice(0, 45)}` }));
     },
     cancel() {},
@@ -270,11 +276,16 @@ async function benchmark(scroll: boolean) {
       async cancel(jobId) { reuse.cancelJob(jobId); },
     });
     try {
+      dispatchMs = mockPreviewMs = null;
+      start = performance.now();
       engine.handle('start', `benchmark-${cacheMode}`, 'r1');
       if (scroll) {
         await delay(70);
+        // A real scrollTo already emits an event. Dispatching another by hand
+        // can split a single reading stop into two epochs at high frame rates.
+        const arrived = new Promise<void>(resolve => window.addEventListener("scroll", () => resolve(), { once: true }));
         window.scrollTo(0, 1750);
-        document.dispatchEvent(new Event('scroll'));
+        await Promise.race([arrived, delay(1500).then(() => { throw Error("No native scroll event"); })]);
       }
       await engine.whenIdle();
       await delay(80); // Include the coalesced reading cohort after a scroll.
@@ -287,7 +298,7 @@ async function benchmark(scroll: boolean) {
       traces.push({ conditions: { scenarioId: scroll ? 'scroll-12-paragraphs' : 'static-12-paragraphs',
         source: 'mock' as const, connection: 'unknown' as const, cache: cacheMode },
         page: engine.getDiagnostics(), background: [], host: [], providerCalls: requested,
-        fixture: { blocks: 12, mockFirstChunkMs: 12, mockCompletionMs: 25, cacheStore: 'IndexedDB' } });
+        dispatchMs, mockPreviewMs, fixture: { blocks: 12, mockFirstChunkMs: 12, mockCompletionMs: 25, cacheStore: 'IndexedDB' } });
       engine.handle('restore');
       await engine.whenIdle();
     } finally { engine.dispose(); }
@@ -295,5 +306,8 @@ async function benchmark(scroll: boolean) {
   return traces;
 }
 
-declare global { interface Window { folioTest: { regression: typeof regression; benchmark: typeof benchmark } } }
+declare global { interface Window {
+  folioTest: { regression: typeof regression; benchmark: typeof benchmark };
+  folioProviderDelay?: (ms: number) => Promise<void>;
+} }
 window.folioTest = { regression, benchmark };

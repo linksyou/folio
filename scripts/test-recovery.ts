@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { execFileSync } from "node:child_process";
+import { sourceInfo } from "./source-info.js";
 import { build } from "esbuild";
 import type { PageAction, PageState } from "../src/shared/protocol.js";
 
@@ -307,8 +307,7 @@ try {
   observations.push({ scenario: "navigation-discards-late-response" });
   assert.deepEqual(errors, []);
   await writeFile(resolve(output, "results.json"), JSON.stringify({
-    commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
-    dirty: !!execFileSync("git", ["status", "--porcelain"], { encoding: "utf8" }).trim(),
+    ...sourceInfo(),
     browser: context.browser()?.version(), observations,
     scope: "Installed extension: real background/content/popup, Chrome messaging, storage and cache; synthetic native port and public fixture prose. Fixture-only origin grant. No real Host/account/model or toolbar permission UX.",
   }, null, 2));

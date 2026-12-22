@@ -27,9 +27,9 @@ const CSS = `
     border: 1px solid #909dac20; border-radius: 12px;
     background: #f8fafcbe; box-shadow: 0 1px 4px #2030470a;
     opacity: .55; cursor: pointer; user-select: none; touch-action: none;
-    transition: opacity .16s ease, background .16s ease;
+    transition: opacity .16s ease;
   }
-  .trigger:hover, .trigger:focus-visible { opacity: .95; background: #f8fafc; }
+  @media (hover:hover) and (pointer:fine) { .trigger:hover { opacity: .98; } }
   .trigger:focus-visible { outline: 2px solid #85aed9; outline-offset: 3px; }
   .trigger[aria-busy="true"] { cursor: progress; }
   .trigger img { display: block; width: 26px; height: 26px; border-radius: 7px; filter: saturate(.65); pointer-events: none; }
@@ -38,30 +38,31 @@ const CSS = `
   [hidden] { display: none !important; }
   * { box-sizing: border-box; }
   button, summary { font: inherit; cursor: pointer; }
-  button { min-height: 32px; border: 1px solid #cbd1da; border-radius: 8px; background: #fff; color: #202124; padding: 5px 9px; }
-  button:focus-visible, summary:focus-visible { outline: 2px solid #1769d2; outline-offset: 2px; }
+  button { min-height: 32px; border: 1px solid #cbd1da; border-radius: 8px; background: #fff; color: #212b39; padding: 5px 9px; }
+  button:focus-visible, summary:focus-visible { outline: 2px solid #2859bd; outline-offset: 2px; }
   button:disabled { opacity: .5; cursor: default; }
   .badge { position: absolute; right: 46px; top: 4px; max-width: calc(100vw - 82px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; box-shadow: 0 2px 7px #20304712; }
   :host([data-edge="left"]) .badge { right: auto; left: 46px; }
   .badge[data-problem="true"] { color: #9c3030; border-color: #e8b6b3; }
-  .panel { position: fixed; width: min(300px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto; overscroll-behavior: contain; padding: 14px; border: 1px solid #e2e5ea; border-radius: 12px; background: #fff; color: #202124; box-shadow: 0 4px 20px #20304724; }
+  .panel { position: fixed; width: min(300px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto; overscroll-behavior: contain; padding: 14px; border: 1px solid #e2e5ea; border-radius: 12px; background: #fff; color: #212b39; box-shadow: 0 4px 20px #20304724; }
   .heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .heading strong { font-weight: 600; }
+  .heading strong { font-weight: 600; font-size: 14px; }
   .close { border: 0; font-size: 16px; padding: 2px 8px; }
   p { margin: 8px 0; overflow-wrap: anywhere; }
-  .progress { color: #696e78; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .primary { width: 100%; margin-top: 4px; background: #1769d2; color: #fff; border-color: #1769d2; }
+  .progress { color: #59677c; font-size: 12px; font-variant-numeric: tabular-nums; }
+  .primary { width: 100%; margin-top: 4px; background: #2859bd; color: #fff; border-color: #2859bd; }
   .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  summary { margin-top: 10px; color: #696e78; }
-  details p { color: #696e78; font-size: 12px; }
+  summary { margin-top: 10px; color: #59677c; }
+  details p { color: #59677c; font-size: 12px; }
   @media (prefers-color-scheme: dark) {
     .trigger { background: #dfe5ed0d; border-color: #dfe5ed18; box-shadow: none; opacity: .5; }
-    .trigger:hover, .trigger:focus-visible { background: #dfe5ed18; opacity: .9; }
+    .trigger:focus-visible { opacity: .98; }
     button, .panel { background: #20242b; color: #e6e9ef; border-color: #48515e; }
     .badge[data-problem="true"] { color: #ffb8b1; border-color: #a96767; }
     .progress, summary, details p { color: #b1b8c4; }
-    .primary { background: #287bdd; color: #fff; border-color: #287bdd; }
+    .primary { background: #315fc0; color: #fff; border-color: #315fc0; }
   }
+  @media (pointer:coarse) { button, summary { min-height: 44px; } }
   @media (prefers-reduced-motion: reduce) { .trigger { transition: none; } }
 `;
 
@@ -201,7 +202,6 @@ export class FloatingControls {
     this.trigger.setAttribute("aria-label", label);
     this.trigger.setAttribute("aria-expanded", String(this.panelOpen));
     this.trigger.setAttribute("aria-busy", String(this.pending));
-    this.trigger.title = this.pending ? "正在处理…" : label;
     this.badge.hidden = this.state.status === "idle" && !this.pending;
     this.badge.textContent = this.pending ? "正在处理…" : feedback.working
       ? `已翻译 ${this.state.completed} / ${this.state.total} 段`

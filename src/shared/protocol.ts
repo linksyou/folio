@@ -1,9 +1,11 @@
 /** Wire types shared by the extension and the local host. No credentials in replies. */
 import type { TargetLanguage, DisplayMode } from "./languages.js";
 export const HOST_NAME = "org.folio.host";
-export const PROTOCOL_VERSION = 1;
+/** Version 2 adds glossary persistence and document/subtitle instructions. */
+export const PROTOCOL_VERSION = 2;
 /** Bump when translation instructions or placeholder semantics change. */
-export const TRANSLATION_PROMPT_VERSION = "2";
+export const TRANSLATION_PROMPT_VERSION = "4";
+export type TranslationKind = "document" | "subtitle";
 export const MAX_BATCH_CHARACTERS = 4_000;
 export const MAX_BATCH_BLOCKS = 5;
 
@@ -36,6 +38,7 @@ export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "
 export type ReasoningChoice = "auto" | ReasoningEffort;
 
 export interface PublicSettings {
+  glossary?: string;
   targetLanguage?: TargetLanguage;
   displayMode?: DisplayMode;
   provider: "chatgpt" | "custom";
@@ -48,6 +51,7 @@ export interface PublicSettings {
 }
 
 export interface SaveSettings {
+  glossary?: string;
   targetLanguage?: TargetLanguage;
   displayMode?: DisplayMode;
   provider: "chatgpt" | "custom";
@@ -90,7 +94,7 @@ export type HostCommand =
   | { type: "models.list" }
   | { type: "connection.prepare" }
   | { type: "connection.test" }
-  | { type: "translate"; jobId: string; batchId?: string; settingsRevision: string; blocks: TextBlock[]; priority?: TranslationPriority }
+  | { type: "translate"; jobId: string; batchId?: string; settingsRevision: string; blocks: TextBlock[]; priority?: TranslationPriority; kind?: TranslationKind }
   | { type: "translate.cancel"; jobId: string }
   | { type: "translate.cancelBatch"; jobId: string; batchId: string };
 
@@ -145,7 +149,17 @@ export interface PageProgress {
   translations: Translation[];
 }
 
+export interface VideoStatus {
+  state: "off" | "waiting" | "active" | "error";
+  message?: string;
+  shown?: number;
+  readyOnTime?: number;
+  firstMs?: number;
+}
+
 export type ExtensionRequest =
+  | { type: "reader.status" }
+  | { type: "video.action"; action: "start" | "stop" | "status" }
   | { type: "cache.status" }
   | { type: "cache.set"; enabled: boolean }
   | { type: "cache.clear"; origin?: string }

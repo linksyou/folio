@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 import { build } from 'esbuild';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
+import { sourceInfo } from './source-info.js';
 import { resolve } from 'node:path';
 import { summarizePerformance, aggregatePerformance } from '../src/shared/performance-report.js';
 
@@ -54,8 +54,7 @@ try {
   const output = resolve('test-results', benchmark ? 'performance-browser.json' : 'browser-regressions.json');
   await writeFile(output, JSON.stringify({ schemaVersion: 1, recordedAt: new Date().toISOString(),
     environment: { node: process.version, browser: browser.version(), platform: process.platform,
-      commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-      dirty: Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()) },
+      ...sourceInfo() },
     scope: 'Real page module and IndexedDB in an isolated browser; provider has fixed mock delays. No extension messaging, Host, real model or network latency.',
     regressions, traces, reports, aggregate: aggregatePerformance(reports) }, null, 2) + '\n');
   console.log(`Saved ${output}`);

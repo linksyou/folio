@@ -106,11 +106,24 @@ export function summarizePerformance(trace: PerformanceTrace, options: { jobId?:
   const extraction = first(page, "extraction.end");
   const sessionEnd = first(page, "session.end");
   const click = first(page, "ui.firstVisible");
+  const screen = reading.find((cohort) => !cohort.fromScroll);
+  const firstScreen = screen?.completion ?? unknown("initial reading cohort missing");
+  // Include startup/connection time in both numbers shown after a manual click.
+  // Only the click-to-command interval uses wall time. The rest is one page clock.
+  const command = first(page, "ui.commandReceived");
+  const startup = command?.values?.clockValid === true ? number(command, "clickToCommandMs") : undefined;
+  const screenEvents = page.filter(e => e.stage === "ui.commandReceived" ||
+    (e.stage === "reading.completed" && number(e, "epoch") === screen?.epoch));
+  const toScreen = elapsed(screenEvents, "ui.commandReceived", "reading.completed");
   const metrics = {
     firstVisible: start ? measured(number(first(page, "dom.firstVisible"), "sinceSessionMs"), "no newly visible translation observed") : unknown("session start missing"),
     clickToFirstVisible: click?.values?.clockValid === false ? unknown("wall clock invalid")
       : start ? measured(number(click, "clickToVisibleMs")) : unknown("session start missing"),
-    firstScreen: reading.find((cohort) => !cohort.fromScroll)?.completion ?? unknown("initial reading cohort missing"),
+    firstScreen,
+    clickToFirstScreen: !start || startup === undefined ? unknown("click time missing or invalid")
+      : firstScreen.status === "censored" ? censored(firstScreen.reason!)
+      : firstScreen.status !== "ok" || toScreen.ms === null ? unknown("initial screen time unavailable")
+      : measured(startup + toScreen.ms),
     wholePage: completion(extraction && start ? { ...start, values: { blocks: number(extraction, "blocks") ?? -1 } } : undefined, sessionEnd),
   };
 

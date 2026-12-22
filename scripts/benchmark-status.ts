@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { sourceInfo } from './source-info.js';
 import { ChatGPTAuth } from '../src/host/auth/index.js';
 import { HostService } from '../src/host/service.js';
 import { SettingsStore } from '../src/host/settings.js';
@@ -45,8 +45,7 @@ try {
   } finally { service.close(); }
   const result = { schemaVersion: 1, recordedAt: new Date().toISOString(), scope: 'Real filesystem, isolated empty auth; injected provider; excludes browser/native messaging/model/network',
     node: process.version, platform: process.platform,
-    commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
-    dirty: Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()), rows, groups, hostBatch: calls };
+    ...sourceInfo(), rows, groups, hostBatch: calls };
   await mkdir('test-results', { recursive: true });
   const output = resolve('test-results/performance-status.json');
   await writeFile(output, JSON.stringify(result, null, 2) + '\n');

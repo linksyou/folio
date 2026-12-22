@@ -7,6 +7,7 @@ import type { PublicSettings, SaveSettings } from "../shared/protocol.js";
 import { normalizeReasoningChoice } from "../shared/reasoning.js";
 import { isDisplayMode, isTargetLanguage } from "../shared/languages.js";
 import { writePrivateJson } from "./files.js";
+import { normalizeGlossary } from "../shared/glossary.js";
 
 export interface Settings extends Omit<PublicSettings, "hasApiKey"> {
   apiKey: string;
@@ -43,7 +44,7 @@ export function sameGenerationSettings(left: Settings, right: Settings): boolean
     catch { return value.trim(); } // A repaired legacy URL still changes identity.
   };
   const values = (settings: Settings) => [
-    settings.provider, settings.targetLanguage ?? "zh-CN",
+    settings.provider, settings.targetLanguage ?? "zh-CN", settings.glossary ?? "",
     ...(settings.provider === "chatgpt"
       ? [settings.chatgptModel.trim(), normalizeReasoningChoice(settings.chatgptReasoningEffort)]
       : [baseUrl(settings.customBaseUrl), settings.customModel.trim(), settings.apiKey.trim(), normalizeReasoningChoice(settings.customReasoningEffort)]),
@@ -67,6 +68,7 @@ export class SettingsStore {
       }
       return {
         ...settings,
+        glossary: normalizeGlossary(settings.glossary ?? ""),
         targetLanguage: isTargetLanguage(settings.targetLanguage) ? settings.targetLanguage : "zh-CN",
         displayMode: isDisplayMode(settings.displayMode) ? settings.displayMode : "bilingual",
         chatgptReasoningEffort: normalizeReasoningChoice(settings.chatgptReasoningEffort),
@@ -104,6 +106,7 @@ export class SettingsStore {
       const previous = await this.read();
       const settings: Settings = {
         provider: input.provider,
+        glossary: normalizeGlossary(input.glossary ?? previous.glossary ?? ""),
         chatgptModel: input.chatgptModel.trim(),
         customBaseUrl: baseUrl,
         customModel: input.customModel.trim(),

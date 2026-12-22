@@ -1,8 +1,8 @@
 {
   "name": "folio",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "A local-first bilingual webpage translator with ChatGPT sign-in and custom APIs.",
+  "description": "A local-first translator for web pages, documents and video subtitles with ChatGPT sign-in and custom APIs.",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -11,22 +11,45 @@
   "scripts": {
     "test": "tsx --test tests/*.test.ts",
     "build": "tsx scripts/build.ts",
+    "package:local": "npm run check && tsx scripts/package.ts",
     "typecheck": "tsc --noEmit",
     "check": "npm run typecheck && npm run build",
     "install:host": "tsx scripts/install-host.ts",
     "uninstall:host": "tsx scripts/install-host.ts --uninstall",
     "test:browser": "tsx scripts/test-browser.ts",
+    "test:sites": "tsx scripts/test-sites.ts",
+    "test:local-model": "npm run build && tsx scripts/test-local-model.ts",
+    "test:reading": "npm run build && tsx scripts/test-reading.ts",
+    "test:installed": "npm run build && tsx scripts/test-installed.ts",
+    "test:layout": "npm run build && tsx scripts/test-layout.ts",
     "test:recovery": "npm run build && tsx scripts/test-recovery.ts",
     "test:native": "npm run build && tsx scripts/test-native.ts",
     "benchmark:status": "tsx scripts/benchmark-status.ts",
+    "benchmark:quality": "tsx scripts/benchmark-quality.ts",
+    "benchmark:files": "tsx scripts/benchmark-files.ts",
     "benchmark:browser": "tsx scripts/test-browser.ts --benchmark",
+    "benchmark:compare": "tsx scripts/benchmark-compare.ts",
     "benchmark:dynamic": "tsx scripts/benchmark-dynamic.ts",
     "performance:report": "tsx scripts/analyze-performance.ts"
   },
   "dependencies": {
+    "decode-named-character-reference": "1.3.0",
+    "fflate": "0.8.4",
     "jose": "6.2.13",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm-table": "2.0.1",
+    "mdast-util-math": "3.0.0",
+    "micromark-extension-gfm-table": "2.1.2",
+    "micromark-extension-math": "3.1.0",
+    "pdfjs-dist": "5.4.624",
     "proper-lockfile": "4.1.2",
     "undici": "7.30.1"
+  },
+  "overrides": {
+    "parse5": "8.1.1",
+    "micromark-extension-math": {
+      "katex": "0.19.1"
+    }
   },
   "devDependencies": {
     "@types/chrome": "^0.1.24",
@@ -35,7 +58,7 @@
     "@types/proper-lockfile": "^4.1.4",
     "esbuild": "0.28.2",
     "jsdom": "26.1.0",
-    "playwright": "1.58.2",
+    "playwright": "1.65.1",
     "tsx": "4.23.15",
     "typescript": "7.0.2"
   }

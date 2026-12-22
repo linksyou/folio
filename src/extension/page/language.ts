@@ -51,6 +51,9 @@ function hintBase(hint: string | undefined): string | undefined {
 /** True only when local evidence is strong enough to leave the original visible. */
 export function isAlreadyTargetLanguage(text: string, target: TargetLanguage, languageHint?: string): boolean {
   const normalized = text.normalize("NFC");
+  // A Latin letter rules out all-Han text. Avoid materializing per-character
+  // arrays for every paragraph on the common English-to-Chinese path.
+  if ((target === "zh-CN" || target === "zh-TW") && LATIN.test(normalized)) return false;
   const letters = Array.from(normalized).filter((character) => LETTER.test(character));
   if (!letters.length) return true;
 

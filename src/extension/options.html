@@ -16,7 +16,8 @@
           <span>Folio</span>
         </a>
         <nav class="settings-nav" aria-label="设置分类">
-          <a href="#connection-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6v4m-6-9V8" /></svg><span>模型与语言</span></a>
+          <a href="#connection-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6v4m-6-9V8" /></svg><span>模型连接</span></a>
+          <a href="#reading-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M9 3v3m3 0c0 5-3 9-9 11m2-8c1 3 3 5 6 6m1 6 5-12 5 12m-8-4h6"/></svg><span>语言与术语</span></a>
           <a href="#appearance-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 19 6-14h2l6 14M6 14h10m2-8 3 3-3 3" /></svg><span>阅读与显示</span></a>
           <a href="#floating-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 9h18" /><rect x="13" y="12" width="5" height="5" rx="1.5" /></svg><span>悬浮工具</span></a>
           <a href="#cache-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM3 3h18v4H3zm6 8h6" /></svg><span>翻译缓存</span></a>
@@ -26,7 +27,7 @@
     <main id="settings-main" class="settings-shell" tabindex="-1">
       <header class="settings-header">
         <div>
-          <h1>Folio 设置</h1>
+          <h1>设置</h1>
         </div>
         <span id="host-state" class="connection-pill pending" role="status">正在连接</span>
       </header>
@@ -43,7 +44,7 @@
             <div>
               <h2 id="provider-title">翻译服务</h2>
             </div>
-            <span class="section-caption">正文只发送给所选服务</span>
+            <span class="section-caption">译文由所选模型生成</span>
           </div>
           <fieldset class="provider-tabs">
             <legend class="sr-only">模型连接</legend>
@@ -84,7 +85,7 @@
             </select>
           </div>
           <div class="button-row account-actions">
-            <button id="login" class="primary" type="button">Continue with ChatGPT</button>
+            <button id="login" class="primary" type="button">使用 ChatGPT 登录</button>
             <button id="login-new" type="button">登录其他账号</button>
             <button id="cancel-login" type="button" hidden>取消登录</button>
             <button id="logout" class="quiet" type="button">退出</button>
@@ -121,7 +122,7 @@
             <span>API 基础地址</span>
             <input id="custom-base-url" type="url" autocomplete="url" placeholder="https://example.com/v1" />
           </label>
-          <p class="endpoint-preview muted">实际请求：<code id="custom-endpoint">请先填写基础地址</code></p>
+          <p class="endpoint-preview muted">请求地址 <code id="custom-endpoint">请先填写基础地址</code></p>
           <label class="field">
             <span>API Key</span>
             <input id="api-key" type="password" autocomplete="off" placeholder="输入新 Key" />
@@ -150,20 +151,26 @@
               </select>
             </label>
           </div>
-          <p class="muted compatibility-note">自动不发送强度参数；手动选择需接口与模型支持。</p>
+          <p class="muted compatibility-note">选「自动」时不指定推理强度。手动设置前，请确认接口与模型支持。</p>
         </section>
 
-        <section class="settings-card" aria-labelledby="reading-title">
-          <div class="section-heading"><div><h2 id="reading-title">翻译语言</h2></div></div>
-          <div class="model-grid">
-            <label class="field prominent-field"><span>翻译为</span><select id="target-language"></select></label>
+        <section id="reading-settings" class="settings-card" aria-labelledby="reading-title">
+          <div class="section-heading">
+            <h2 id="reading-title">语言与术语</h2>
+            <select id="target-language" aria-label="翻译为"></select>
           </div>
+          <label class="field">
+            <span>常用术语 <span class="muted">（可选）</span></span>
+            <textarea rows="3" id="glossary" spellcheck="false" maxlength="4000" aria-describedby="glossary-help glossary-error" placeholder="pull request = 拉取请求&#10;cache hit = 缓存命中"></textarea>
+          </label>
+          <p id="glossary-help" class="muted">每行一组「原词 = 译法」，最多 100 组。区分大小写，只把匹配到的术语发给模型。</p>
+          <p id="glossary-error" role="alert" class="problem" hidden></p>
         </section>
 
         <div class="footer-actions">
           <div>
-            <strong>模型与语言保存后用于新任务</strong>
-            <span class="muted">测试会发送一条短句，消耗模型用量。</span>
+            <strong>保存后用于新翻译</strong>
+            <span class="muted">测试会发送短句并使用模型额度。</span>
           </div>
           <div class="button-row">
             <button id="test" type="button">保存并测试</button>
@@ -177,9 +184,9 @@
           <div><h2 id="translation-style-title">阅读与显示</h2></div>
           <button id="translation-style-reset" class="text-button" type="button">恢复默认</button>
         </div>
-        <p class="muted section-intro">修改自动保存，并同步到已翻译页面。</p>
+        <p class="muted section-intro">显示偏好自动保存，已翻译的网页会同步更新。</p>
         <label class="field prominent-field"><span>显示方式</span><select id="display-mode"><option value="bilingual">双语对照</option><option value="translation-only">仅显示译文</option></select></label>
-        <p class="muted field-help">仅译文模式下，译文完成后隐藏对应原文，恢复原文时还原。含链接、交互控件或嵌套结构的段落保留双语。</p>
+        <p class="muted field-help">仅译文模式会保留带链接、控件或复杂排版的原文。</p>
         <p id="display-mode-status" class="muted setting-status" role="status" aria-live="polite">正在读取显示方式…</p>
         <div class="appearance-divider"></div>
         <div class="model-grid">
@@ -205,21 +212,21 @@
             </div>
           </div>
         </div>
-        <p id="translation-colors-help" class="muted translation-colors-help">默认仅“淡色背景”样式有底色；自定义颜色不随深浅色切换。</p>
+        <p id="translation-colors-help" class="muted translation-colors-help">自定义颜色在深浅模式下保持不变。</p>
         <div class="translation-preview-card" aria-label="译文样式预览">
           <span class="translation-preview-label"><span class="preview-dot" aria-hidden="true"></span>实时预览</span>
-          <p class="translation-preview-original" lang="en">Read at your own pace. A good translation makes the page feel familiar.</p>
-          <div id="translation-style-preview" lang="zh-CN">按照自己的节奏阅读。好的翻译，让网页读起来更亲切。</div>
+          <p class="translation-preview-original" lang="en">We stopped to listen to the rain on the leaves.</p>
+          <div id="translation-style-preview" lang="zh-CN">我们停下脚步，听雨打树叶。</div>
         </div>
         <p id="translation-style-status" class="muted translation-style-status" role="status" aria-live="polite">正在读取样式…</p>
       </section>
       <section id="floating-settings" class="settings-card" aria-labelledby="floating-title">
         <div class="section-heading"><div><h2 id="floating-title">网页悬浮工具</h2></div></div>
         <label class="setting-toggle" for="floating-enabled">
-          <span><strong>显示悬浮工具</strong><span class="muted">点击翻译或恢复原文。</span></span>
+          <span><strong>显示悬浮工具</strong><span class="muted">在页面边缘查看进度、停止或恢复原文。</span></span>
           <input id="floating-enabled" class="switch" type="checkbox" role="switch" checked disabled aria-describedby="floating-help" />
         </label>
-        <p id="floating-help" class="muted field-help">仅在已开始翻译或已启用自动翻译的网页出现，可拖动调整位置。</p>
+        <p id="floating-help" class="muted field-help">开始翻译后出现，可以拖动。</p>
         <p id="floating-status" class="muted setting-status" role="status" aria-live="polite">正在读取悬浮工具设置…</p>
         <div class="keyboard-shortcuts" aria-label="快捷键">
           <span>翻译页面 <span><kbd>Alt</kbd><span class="key-plus">+</span><kbd>A</kbd></span></span>
@@ -230,7 +237,7 @@
         <div class="section-heading"><div><h2 id="cache-title">翻译缓存</h2></div></div>
         <label class="cache-toggle setting-toggle"><span><strong>记住翻译结果</strong><span class="muted">刷新或再次访问时，优先使用已完成的译文。</span></span><input id="cache-enabled" class="switch" type="checkbox" role="switch" checked disabled></label>
         <p id="cache-summary" class="muted">正在读取缓存…</p>
-        <p class="muted field-help">本机保存，最长保留 30 天。原文、语言或模型变化时重新翻译；“重新翻译”会忽略缓存。仅保存译文、网站与内容指纹，不保存原文或完整网址。译文可能含私人信息。</p>
+        <p class="muted field-help">网页译文、网站和内容指纹在本机保留最多 30 天。译文可能含私人信息。原文、完整网址、文件和字幕不写入此缓存。</p>
         <label class="field"><span>网站缓存</span><select id="cache-origin" disabled aria-label="选择要清除缓存的网站"></select></label>
         <div class="button-row"><button id="cache-clear-site" type="button" disabled>清除此网站</button><button id="cache-clear-all" type="button" disabled>清除全部缓存</button></div>
         <p id="cache-status" class="muted" role="status" aria-live="polite"></p>
@@ -239,7 +246,7 @@
     </div>
     <dialog id="plan-welcome">
       <h2>已启用 ChatGPT 计划</h2>
-      <p>网页翻译会使用你的 ChatGPT 计划用量。你可以随时查看当前用量。</p>
+      <p>翻译会使用你的 ChatGPT 计划用量。你可以随时查看当前用量。</p>
       <div class="button-row dialog-actions">
         <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">管理用量</a>
         <button id="ack-plan-welcome" class="primary" type="button">知道了</button>

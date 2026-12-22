@@ -20,7 +20,7 @@ test("all failure is not completion or restore", () => {
   assert.match(view.message, /尚未译出内容.*超时/);
   assert(!view.message.includes("翻译完成"));
 });
-for (const code of ["AUTH_EXPIRED", "AUTH_REQUIRED", "CONFIG_REQUIRED", "HOST_UNAVAILABLE"]) {
+for (const code of ["AUTH_EXPIRED", "AUTH_REQUIRED", "CONFIG_REQUIRED", "HOST_UNAVAILABLE", "HOST_OUTDATED"]) {
   test(`${code} offers settings and an explicit resume after recovery`, () => {
     const view = pageFeedback(state({ status: "paused", completed: 1, failed: 1,
       skipped: 1, continuing: false, error: pageError({ code }) }));

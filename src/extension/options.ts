@@ -1,3 +1,4 @@
+import { normalizeGlossary } from "../shared/glossary.js";
 import type {
   ExtensionRequest,
   HostCommand,
@@ -27,6 +28,12 @@ function required<T extends HTMLElement>(id: string): T {
 
 const errorBox = required<HTMLParagraphElement>("host-error");
 const targetLanguage = required<HTMLSelectElement>("target-language");
+const glossary = required<HTMLTextAreaElement>("glossary");
+const glossaryError = required<HTMLParagraphElement>("glossary-error");
+glossary.oninput = () => {
+  glossary.removeAttribute("aria-invalid");
+  glossaryError.hidden = true;
+};
 const displaySettings = initializeDisplaySettings();
 initializeFloatingSettings();
 for (const [value, language] of Object.entries(LANGUAGES)) {
@@ -74,7 +81,7 @@ let planWelcomeAcknowledged = false;
 let retryPending = false;
 let mutationSequence = 0;
 let activeMutation: { id: number; kind: "save" | "test" | "login" | "cancel" | "logout" | "profile" } | undefined;
-let disabledBeforeMutation = new Map<HTMLInputElement | HTMLSelectElement | HTMLButtonElement, boolean>();
+let disabledBeforeMutation = new Map<HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement, boolean>();
 
 function chineseError(error: { code: string; message: string }): string {
   if (/[㐀-鿿]/u.test(error.message)) return error.message;
@@ -91,6 +98,7 @@ function chineseError(error: { code: string; message: string }): string {
 function showError(message = ""): void {
   errorBox.hidden = !message;
   errorBox.textContent = message;
+  if (message) errorBox.scrollIntoView?.({ block: "nearest" });
 }
 
 function showNotice(message = ""): void {
@@ -115,7 +123,7 @@ function syncControlAvailability(): void {
 }
 
 function setMutationControls(disabled: boolean, allowCancel = false): void {
-  const controls = hostControls.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>("input, select, button");
+  const controls = hostControls.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement>("input, select, button, textarea");
   if (disabled) {
     disabledBeforeMutation = new Map([...controls].map((control) => [control, control.disabled]));
     for (const control of controls) control.disabled = allowCancel && control === cancelLoginButton ? false : true;
@@ -177,7 +185,7 @@ function setDisconnected(message: string, showInstallHelp = true): void {
 
 function handleHostFailure(error: { code: string; message: string }): void {
   const message = chineseError(error);
-  if (error.code === "HOST_UNAVAILABLE") setDisconnected(message);
+  if (error.code === "HOST_UNAVAILABLE" || error.code === "HOST_OUTDATED") setDisconnected(message);
   else showError(message);
 }
 
@@ -256,6 +264,9 @@ function renderModelCatalog(selected: string, preserveDomSelection = false, pres
 function render(status: HostStatus): void {
   currentStatus = status;
   targetLanguage.value = status.settings.targetLanguage ?? "zh-CN";
+  glossary.value = status.settings.glossary ?? "";
+  glossaryError.hidden = true;
+  glossary.removeAttribute("aria-invalid");
   displaySettings.migrateLegacy(status.settings.displayMode);
   activeProfileKey = statusProfileKey(status);
   hostControls.disabled = false;
@@ -291,6 +302,7 @@ function render(status: HostStatus): void {
   clearSavedKey = false;
   apiKeyInput.value = "";
   apiKeyInput.placeholder = status.settings.hasApiKey ? "已保存；留空则保持不变" : "输入 API Key";
+  required("clear-key").hidden = !status.settings.hasApiKey;
   keySummary.textContent = status.settings.hasApiKey ? "已保存 Key" : "未保存 Key";
   syncControlAvailability();
   void maybeShowPlanWelcome(status);
@@ -302,7 +314,7 @@ async function refreshStatus(): Promise<boolean> {
   setHostState("pending", "正在连接");
   const response = await host<HostStatus>({ type: "status" });
   if (!response.ok) {
-    setDisconnected(chineseError(response.error), response.error.code === "HOST_UNAVAILABLE");
+    setDisconnected(chineseError(response.error), ["HOST_UNAVAILABLE", "HOST_OUTDATED"].includes(response.error.code));
     return false;
   }
   render(response.result);
@@ -345,7 +357,17 @@ function settingsSnapshot(): SaveSettings | undefined {
     showError("请先登录并选择一个翻译模型。");
     return undefined;
   }
+  let terms: string;
+  try { terms = normalizeGlossary(glossary.value); }
+  catch (e) {
+    glossaryError.textContent = e instanceof Error ? e.message : "请检查术语格式。";
+    glossaryError.hidden = false;
+    glossary.setAttribute("aria-invalid", "true");
+    glossary.focus();
+    return;
+  }
   const settings: SaveSettings = {
+    glossary: terms,
     targetLanguage: isTargetLanguage(targetLanguage.value) ? targetLanguage.value : "zh-CN",
     provider: selectedProvider === "custom" ? "custom" : "chatgpt",
     chatgptModel: modelSelect.value,
@@ -524,3 +546,19 @@ baseUrlInput.addEventListener("input", updateEndpointPreview);
 initializeTranslationStyle();
 initializeTranslationCache();
 void refreshStatus();
+
+
+// Keep the selected section visible in the side navigation during keyboard or pointer scrolling.
+const links = document.querySelectorAll<HTMLAnchorElement>(".settings-nav a");
+function updateActiveSection() {
+  const active = [...links].filter(link => (document.querySelector(link.hash)?.getBoundingClientRect().top ?? Infinity) <= 120);
+  const selected = window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2
+    ? links[links.length - 1] : active.at(-1) ?? links[0];
+  for (const link of links) {
+    if (link === selected) link.setAttribute("aria-current", "location");
+    else link.removeAttribute("aria-current");
+  }
+}
+window.addEventListener("scroll", updateActiveSection, { passive: true });
+window.addEventListener("resize", updateActiveSection);
+updateActiveSection();

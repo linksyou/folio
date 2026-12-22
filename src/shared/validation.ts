@@ -42,6 +42,7 @@ export function validateCommand(value: unknown): asserts value is HostCommand {
     case "settings.save": {
       const s = value.settings;
       if (!record(s) || !["chatgpt", "custom"].includes(String(s.provider)) ||
+          (s.glossary !== undefined && !boundedString(s.glossary, 4_000)) ||
           (s.targetLanguage !== undefined && !isTargetLanguage(s.targetLanguage)) ||
           (s.displayMode !== undefined && !isDisplayMode(s.displayMode)) ||
           !boundedString(s.chatgptModel, 200) || !boundedString(s.customModel, 200) ||
@@ -52,6 +53,7 @@ export function validateCommand(value: unknown): asserts value is HostCommand {
       return;
     }
     case "translate":
+      if (value.kind !== undefined && value.kind !== "document" && value.kind !== "subtitle") return invalid();
       if (value.priority !== undefined && !["visible", "prefetch", "background"].includes(String(value.priority))) return invalid();
       if (!boundedString(value.jobId, 160) || !boundedString(value.settingsRevision, 200)) return invalid();
       if (value.batchId !== undefined && (!boundedString(value.batchId, 160) || !value.batchId)) return invalid();

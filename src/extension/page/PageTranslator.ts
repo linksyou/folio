@@ -13,15 +13,16 @@ import { canHideRange, collectHostRanges, collectRanges, rangeStillMatches, same
 import { TimingLog } from "../../shared/diagnostics.js";
 import type { DisplayMode, TargetLanguage } from "../../shared/languages.js";
 import { isAlreadyTargetLanguage } from "./language.js";
-import { PROTECTED_TOKEN, preservesProtectedText, restoreProtectedText } from "../../shared/protected-text.js";
+import { chunkSeparator, splitText } from "../../shared/split-text.js";
+import { preservesProtectedText, restoreProtectedText } from "../../shared/protected-text.js";
 import { ReadingCohort, sourceRangeBounds, sourceRangeVisible } from "./ReadingCohort.js";
+import { PLAYER_SELECTOR } from "./sites.js";
 
 // Small batches reduce time to the first visible paragraph. The host still enforces
 // its independent 5-block / 4,000-character safety limits.
 const BATCH_BLOCKS = 2;
 const VISIBLE_BATCH_BLOCKS = 3;
 const BATCH_CHARACTERS = 1_800;
-const CHUNK_CHARACTERS = 1_500;
 const SHORT_BLOCK_CHARACTERS = 600;
 const DYNAMIC_DELAY_MS = 50;
 const GENERATED_ATTRIBUTE = "data-folio";
@@ -106,36 +107,6 @@ export interface PageTranslatorOptions {
   onStateChange?: (state: PageState) => void;
 }
 
-function splitText(text: string, limit = CHUNK_CHARACTERS): string[] {
-  if (text.length <= limit) return [text];
-
-  const parts: string[] = [];
-  let rest = text;
-  while (rest.length > limit) {
-    const window = rest.slice(0, limit);
-    const candidates = [
-      window.lastIndexOf("。"),
-      window.lastIndexOf("！"),
-      window.lastIndexOf("？"),
-      window.lastIndexOf(". "),
-      window.lastIndexOf("! "),
-      window.lastIndexOf("? "),
-      window.lastIndexOf("; "),
-      window.lastIndexOf(", "),
-      window.lastIndexOf(" "),
-    ];
-    const best = Math.max(...candidates);
-    let cut = best >= Math.floor(limit * 0.5) ? best + 1 : limit;
-    for (const match of rest.matchAll(PROTECTED_TOKEN)) {
-      if (match.index > 0 && match.index < cut && match.index + match[0].length > cut) { cut = match.index; break; }
-    }
-    parts.push(rest.slice(0, cut).trim());
-    rest = rest.slice(cut).trimStart();
-  }
-  if (rest) parts.push(rest);
-  return parts.filter(Boolean);
-}
-
 function stateMessage(status: PageState["status"], failed: number): string {
   if (status === "running") return "优先翻译当前屏幕，并继续翻译其余正文…";
   if (status === "watching") return "等待页面中的可翻译正文…";
@@ -152,6 +123,8 @@ export class PageTranslator {
   private readonly timings = new TimingLog("page");
   private readonly reading = new ReadingCohort<PageBlock>(this.timings);
   private firstVisible = false;
+  // One synchronous read pass covers cohort capture and the first two dispatches.
+  private initialLayout?: Map<SourceRange, DOMRect[]>;
   private runStarted = 0;
   private initialPassEnded = true;
   private state: PageState = {
@@ -347,23 +320,26 @@ export class PageTranslator {
     this.timings.mark("session.start", { jobId });
     this.blocks = this.extractBlocks(settingsRevision, preserve);
     this.timings.mark("extraction.end", { jobId }, { durationMs: performance.now() - this.runStarted, blocks: this.blocks.length });
-    this.beginReading(false);
-    this.beginViewport();
-    this.lastViewportTop = this.blocks[0] ? this.geometryBounds(this.blocks[0])?.top : undefined;
+    this.initialLayout = new Map();
+    try {
+      this.beginReading(false);
+      this.beginViewport();
+      this.lastViewportTop = this.blocks[0] ? this.geometryBounds(this.blocks[0])?.top : undefined;
 
-    if (this.blocks.length === 0) {
-      // An enabled empty SPA can acquire its article after the initial click.
-      this.refreshState("watching", "等待页面正文出现…");
+      if (this.blocks.length === 0) {
+        // An enabled empty SPA can acquire its article after the initial click.
+        this.refreshState("watching", "等待页面正文出现…");
+        return this.getState();
+      }
+
+      if (this.blocks.every((block) => block.status === "completed" || block.status === "skipped")) {
+        this.refreshState("completed");
+      } else {
+        this.refreshState("watching");
+        this.pump();
+      }
       return this.getState();
-    }
-
-    if (this.blocks.every((block) => block.status === "completed" || block.status === "skipped")) {
-      this.refreshState("completed");
-    } else {
-      this.refreshState("watching");
-      this.pump();
-    }
-    return this.getState();
+    } finally { this.initialLayout = undefined; }
   }
 
   private beginRetry(jobId: string, settingsRevision: string): PageState {
@@ -473,7 +449,7 @@ export class PageTranslator {
         this.pump();
         this.checkViewportSettled();
         resolve();
-      }, 40);
+      }, 16);
     });
   }
 
@@ -529,34 +505,47 @@ export class PageTranslator {
     // A hidden tab keeps making progress, but uses one request at a time. Any
     // foreground requests already in flight are allowed to finish naturally.
     if (this.document.visibilityState === "hidden" && reserved.size) return undefined;
-    const candidates = this.blocks
-      .filter((block) => block.status === "pending" || block.status === "running")
-      .map((block) => ({ block, rank: this.viewportRank(block, true) }))
-      .filter((item): item is { block: PageBlock; rank: number } => item.rank !== undefined)
-      .sort((left, right) => left.rank - right.rank
-        || (left.block.range.readingPriority ?? 1) - (right.block.range.readingPriority ?? 1)
-        || Number(left.block.chunks.some((chunk) => reserved.has(chunk.id)))
-          - Number(right.block.chunks.some((chunk) => reserved.has(chunk.id)))
-        || left.block.lastDispatched - right.block.lastDispatched);
+    // Discard lower tiers as soon as a nearer eligible chunk is seen. Do not
+    // sort the rest of a long article to dispatch a handful of visible lines.
+    let rank = reserved.size ? 1 : 2;
+    const candidates: Chunk[] = [];
+    for (const block of this.blocks) {
+      if (block.status !== "pending" && block.status !== "running") continue;
+      const chunk = block.chunks.find(item => !block.translatedChunks.has(item.index) && !reserved.has(item.id));
+      if (!chunk) continue;
+      const next = this.viewportRank(block, true);
+      if (next === undefined || next > rank) continue;
+      if (next < rank) { candidates.length = 0; rank = next; }
+      candidates.push(chunk);
+    }
+    candidates.sort((left, right) =>
+      (left.block.range.readingPriority ?? 1) - (right.block.range.readingPriority ?? 1)
+      || Number(left.block.chunks.some(chunk => reserved.has(chunk.id)))
+        - Number(right.block.chunks.some(chunk => reserved.has(chunk.id)))
+      || left.block.lastDispatched - right.block.lastDispatched);
+    // A standalone headline streams without a JSON envelope. The second worker
+    // can still take four short paragraphs, including on information-dense pages.
+    const lead = candidates[0];
+    if (rank === 0 && !reserved.size && !this.firstVisible &&
+        lead?.block.element.matches("h1,h2,h3,[role='heading'],.titleline,.js-issue-title")) {
+      return { chunks: [lead] };
+    }
+    const limit = rank === 1 ? BATCH_BLOCKS : rank === 0 && !this.firstVisible && reserved.size === 1
+      ? 4 : VISIBLE_BATCH_BLOCKS;
     const chunks: Chunk[] = [];
     let characters = 0;
-    let selectedRank: number | undefined;
-    for (const { block, rank } of candidates) {
-      const chunk = block.chunks.find((item) => !block.translatedChunks.has(item.index) && !reserved.has(item.id));
-      if (!chunk) continue;
-      if (selectedRank !== undefined && rank !== selectedRank) break;
-      // Finish viewport/prefetch work before filling distant text. Keep a slot
-      // available so scrolling or newly inserted visible text can start at once.
-      if (rank === 2 && reserved.size) break;
+    for (const chunk of candidates) {
+      const block = chunk.block;
       // A long block remains a single-text stream. Prefer another visible block
       // before assigning both workers to chunks of this same paragraph.
-      const short = block.chunks.length === 1 && chunk.text.length <= SHORT_BLOCK_CHARACTERS;
+      const short = block.chunks.length === 1 && chunk.text.length <= (rank === 0 ? SHORT_BLOCK_CHARACTERS : 1_100);
       if (!short) return chunks.length ? { chunks } : { chunks: [chunk] };
-      if (chunks.length && characters + chunk.text.length > BATCH_CHARACTERS) break;
-      selectedRank = rank;
+      // Keep the first visible stream small. Away from the viewport, amortize
+      // request overhead while preserving a free slot for scroll preemption.
+      if (chunks.length && characters + chunk.text.length > (rank === 2 ? 3_200 : BATCH_CHARACTERS)) break;
       chunks.push(chunk);
       characters += chunk.text.length;
-      if (chunks.length === (rank === 0 ? VISIBLE_BATCH_BLOCKS : BATCH_BLOCKS)) break;
+      if (chunks.length === limit) break;
     }
     return chunks.length ? { chunks } : undefined;
   }
@@ -709,7 +698,7 @@ export class PageTranslator {
       if (partial) parts.push(partial);
       break; // Later chunks must never appear ahead of an unfinished prefix.
     }
-    const text = restoreProtectedText(parts.join("").trim(), block.range.protectedText ?? [], true);
+    const text = restoreProtectedText(parts.join(chunkSeparator(this.targetLanguage)).trim(), block.range.protectedText ?? [], true);
     if (text) this.insertOutput(block, text, true);
   }
 
@@ -748,7 +737,7 @@ export class PageTranslator {
       }
       const translated = block.chunks
         .map((chunk) => block.translatedChunks.get(chunk.index) ?? "")
-        .join("")
+        .join(chunkSeparator(this.targetLanguage))
         .trim();
       const translation = restoreProtectedText(translated, block.range.protectedText ?? []);
       if (!translation) {
@@ -818,6 +807,7 @@ export class PageTranslator {
   }
 
   private insertOutput(block: PageBlock, translation: string, pending = false): void {
+    this.initialLayout = undefined;
     const output = block.output ?? this.document.createElement("span");
     if (!block.output) {
       output.setAttribute(GENERATED_ATTRIBUTE, "translation");
@@ -834,7 +824,7 @@ export class PageTranslator {
     block.output = output;
     this.applyDisplayMode(block);
     this.reading.rendered(block);
-    if (this.viewportRank(block) === 0 && !this.firstVisible) {
+    if (!this.firstVisible && this.viewportRank(block) === 0) {
       this.firstVisible = true;
       this.timings.mark("dom.firstVisible", { jobId: this.jobId }, { sinceSessionMs: performance.now() - this.runStarted });
     }
@@ -966,7 +956,7 @@ export class PageTranslator {
 
   private geometryBounds(block: PageBlock): Pick<DOMRect, "top" | "bottom"> | undefined {
     if (this.hiddenSources.has(block)) return sourceRangeBounds(block.range, block.output);
-    const source = sourceRangeBounds(block.range);
+    const source = sourceRangeBounds(block.range, undefined, this.initialLayout);
     const output = block.output?.getBoundingClientRect();
     if (!output || output.width <= 0 || output.height <= 0) return source;
     // The reader may have scrolled into a long streaming translation while its
@@ -998,19 +988,23 @@ export class PageTranslator {
   private beginReading(fromScroll: boolean): void {
     if (!this.jobId) return;
     this.reading.start(this.jobId, this.blocks, fromScroll, (block) =>
-      sourceRangeVisible(block.range, this.hiddenSources.has(block) ? block.output : undefined));
+      sourceRangeVisible(block.range, this.hiddenSources.has(block) ? block.output : undefined, this.initialLayout));
   }
 
   private checkViewportSettled(): void {
     if (!this.enabled || this.discoveryScheduled || this.settledViewportEpoch === this.viewportEpoch) return;
-    const visible = this.blocks.filter((block) => this.viewportRank(block) === 0);
-    if (visible.some((block) => block.status === "pending" || block.status === "running")) return;
+    let visible = 0, failed = 0;
+    for (const block of this.blocks) {
+      if (this.viewportRank(block) !== 0) continue;
+      if (block.status === "pending" || block.status === "running") return;
+      visible++;
+      if (block.status === "failed") failed++;
+    }
     this.settledViewportEpoch = this.viewportEpoch;
     this.timings.mark("viewport.settled", { jobId: this.jobId }, {
       sinceSessionMs: performance.now() - this.runStarted,
       durationMs: performance.now() - this.viewportStarted,
-      blocks: visible.length,
-      failed: visible.filter((block) => block.status === "failed").length,
+      blocks: visible, failed,
       epoch: this.viewportEpoch,
     });
   }
@@ -1195,6 +1189,7 @@ export class PageTranslator {
     const sourceRecords = records.filter((record) => {
       const element = record.target.nodeType === 1 ? record.target as Element : record.target.parentElement;
       if (element?.closest(`[${GENERATED_ATTRIBUTE}], [${DISPLAY_STYLE_ATTRIBUTE}], [data-folio-style], [data-folio-ui]`)) return false;
+      if (element?.closest(PLAYER_SELECTOR) && (record.type !== "attributes" || record.attributeName !== "class")) return false;
       // Changes inside known non-content regions cannot introduce article text.
       // Attribute changes are retained because they can change eligibility.
       if (record.type !== "attributes" && element?.closest("nav, footer, aside, [role~='navigation'], [role~='banner'], [role~='contentinfo'], [role~='complementary']")) return false;

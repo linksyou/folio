@@ -1,5 +1,5 @@
 import { AppError, publicError } from "../shared/errors.js";
-import { PROTOCOL_VERSION, type ExtensionRequest, type HostStatus, type PageAction, type PageState, type PageProgress } from "../shared/protocol.js";
+import { type ExtensionRequest, type HostStatus, type PageAction, type PageState, type PageProgress } from "../shared/protocol.js";
 import { validateCommand } from "../shared/validation.js";
 import { NativeClient } from "./native-client.js";
 import { TimingLog } from "../shared/diagnostics.js";
@@ -9,7 +9,10 @@ import { TranslationReuse } from "./translation-reuse.js";
 import { CACHE_ENABLED_KEY, cacheEnabled } from "./cache-settings.js";
 import { pageError } from "../shared/page-feedback.js";
 
+import { checkService, checkVersion, installReadingChannels, videoAction } from "./reading-background.js";
+
 const native = new NativeClient();
+installReadingChannels(native);
 const timings = new TimingLog("background");
 const reuse = new TranslationReuse(new TranslationCache(), {
   translate: (request, onProgress) => native.request({ type: "translate", ...request }, onProgress),
@@ -49,8 +52,10 @@ const routeUpdates = new Map<number, Promise<unknown>>();
 const navigationSequences = new Map<number, { documentId: string; id: number }>();
 
 function isUI(sender: chrome.runtime.MessageSender): boolean {
+  // Reloading an options section keeps the fragment in the document URL.
+  const documentUrl = sender.url?.split("#", 1)[0];
   return sender.id === chrome.runtime.id && (sender.frameId === undefined || sender.frameId === 0) &&
-    ["popup.html", "options.html"].some((file) => sender.url === chrome.runtime.getURL(file));
+    ["popup.html", "options.html"].some((file) => documentUrl === chrome.runtime.getURL(file));
 }
 
 async function route(tabId: number): Promise<Route | undefined> {
@@ -141,16 +146,7 @@ async function startPageAction(
   if (statusResult.status === "rejected") throw statusResult.reason;
   const status = statusResult.value;
   const injected = injectedResult.value;
-  if (status.protocolVersion !== PROTOCOL_VERSION) {
-    throw new AppError("CONFIG_REQUIRED", "请重新构建并安装匹配版本的本地辅助程序。");
-  }
-  if (status.settings.provider === "chatgpt") {
-    if (status.auth.state !== "signed_in") throw new AppError("AUTH_REQUIRED", "请先在设置中登录 ChatGPT。");
-    if (!status.auth.planEnabled) throw new AppError("PLAN_DISABLED", "当前账号尚未启用 ChatGPT 方案额度。");
-    if (!status.settings.chatgptModel) throw new AppError("CONFIG_REQUIRED", "请先在设置中选择并保存模型。");
-  } else if (!status.settings.customBaseUrl || !status.settings.customModel) {
-    throw new AppError("CONFIG_REQUIRED", "请先在设置中填写并保存 API 地址和模型。");
-  }
+  checkService(status);
   const documentId = injected[0]?.documentId;
   if (!documentId) throw new AppError("PAGE_UNAVAILABLE", "页面已变化，请重试。");
   if (options.expectedDocumentId && documentId !== options.expectedDocumentId) {
@@ -250,10 +246,11 @@ async function pageAction(action: PageAction, tabOverride?: chrome.tabs.Tab, cli
       // Do not wait for the host to acknowledge cancellation before updating the page.
       void cancelRoute(tab.id, "stop", expectedDocumentId ? { documentId: expectedDocumentId, epoch } : undefined).catch(() => undefined);
     }
-    let result;
-    try {
-      result = await chrome.tabs.sendMessage(tab.id, { type: "page.command", action }, expectedDocumentId ? { documentId: expectedDocumentId } : { frameId: 0 });
-    } catch {
+    // A captions-only listener can make Chrome resolve undefined instead of
+    // rejecting for an absent page reader. Both mean the page is still idle.
+    const result = await chrome.tabs.sendMessage(tab.id, { type: "page.command", action },
+      expectedDocumentId ? { documentId: expectedDocumentId } : { frameId: 0 }).catch(() => undefined);
+    if (!result) {
       if (action === "status") {
         const failure = (await chrome.storage.session.get(errorKey(tab.id)))[errorKey(tab.id)] as
           { error?: { code: string }; url?: string } | undefined;
@@ -353,7 +350,13 @@ async function stopOrigin(origin: string): Promise<void> {
 }
 
 async function handle(message: ExtensionRequest, sender: chrome.runtime.MessageSender): Promise<unknown> {
+  if (message.type === "reader.status" && sender.id === chrome.runtime.id && sender.frameId === 0 &&
+      sender.url === chrome.runtime.getURL("reader.html")) {
+    const status = await native.request<HostStatus>({ type: "status" });
+    return { target: checkVersion(status).settings.targetLanguage ?? "zh-CN" };
+  }
   if (isUI(sender)) {
+    if (message.type === "video.action") return videoAction(message.action);
     if (message.type === "cache.status" || message.type === "cache.set" || message.type === "cache.clear") {
       if (message.type === "cache.set") {
         if (typeof message.enabled !== "boolean") throw new AppError("INVALID_REQUEST", "缓存设置无效。");
@@ -384,6 +387,11 @@ async function handle(message: ExtensionRequest, sender: chrome.runtime.MessageS
       validateCommand(message.command);
       if (message.command.type.startsWith("translate")) {
         throw new AppError("INVALID_REQUEST", "请从网页发起翻译。");
+      }
+      if (message.command.type === "status" || message.command.type === "settings.save") {
+        // A v1 host silently ignores glossary updates. Check before writing.
+        const status = checkVersion(await native.request<HostStatus>({ type: "status" }));
+        if (message.command.type === "status") return status;
       }
       const result = await native.request(message.command);
       if (["settings.save", "auth.select", "auth.logout", "auth.login"].includes(message.command.type)) {

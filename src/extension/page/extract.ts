@@ -1,4 +1,5 @@
 import type { ProtectedText } from "../../shared/protected-text.js";
+import { PLAYER_SELECTOR, siteLayout } from "./sites.js";
 
 const SEMANTIC_SELECTOR = "h1, h2, h3, h4, h5, h6, p, li, td, th, dt, dd, [role~='heading']";
 const HEADING_SELECTOR = "h1, h2, h3, h4, h5, h6, [role~='heading']";
@@ -7,7 +8,8 @@ const CONTENT_ROOT_SELECTOR = `${MAIN_SELECTOR}, article`;
 const GENERATED_SELECTOR = "[data-folio], [data-folio-ui]";
 const OMITTED_TEXT_SELECTOR = [
   "script", "style", "noscript", "form", "input", "textarea", "select", "button",
-  "pre", "[contenteditable]:not([contenteditable='false'])", GENERATED_SELECTOR,
+  "pre", "[contenteditable]:not([contenteditable='false'])", GENERATED_SELECTOR, PLAYER_SELECTOR,
+  "[role~='textbox']", "[role~='search']", "[role~='combobox']", "[role~='listbox']",
   "nav", "footer", "aside", "[role~='navigation']", "[role~='banner']",
   "[role~='contentinfo']", "[role~='complementary']", "[role~='button']",
   "[role~='menu']", "[role~='menuitem']", "[role~='toolbar']", "[role~='dialog']",
@@ -96,6 +98,9 @@ function readMathValue(wrapper: Element, read: () => string): string {
 
 /** Cache only during one extraction, so later DOM/style changes remain observable. */
 function createReader(document: Document) {
+  const layout = siteLayout(document);
+  const omitted = layout?.omit ? `${OMITTED_TEXT_SELECTOR}, ${layout.omit}` : OMITTED_TEXT_SELECTOR;
+  const excluded = layout?.omit ? `${NON_CONTENT_SELECTOR}, ${layout.omit}` : NON_CONTENT_SELECTOR;
   const styles = new WeakMap<Element, CSSStyleDeclaration>();
   const visibility = new WeakMap<Element, boolean>();
   const boundaries = new WeakMap<Element, boolean>();
@@ -198,7 +203,7 @@ function createReader(document: Document) {
     const cached = boundaries.get(element);
     if (cached !== undefined) return cached;
     const result = Array.from(element.children).some((child) =>
-      !child.matches(OMITTED_TEXT_SELECTOR) && visible(child)
+      !child.matches(omitted) && visible(child)
       && (boundary(child) || containsBoundary(child)),
     );
     boundaries.set(element, result);
@@ -210,7 +215,7 @@ function createReader(document: Document) {
     const element = node as Element;
     const pair = mathPair(element);
     if (pair) return !excludeCode && pair.inline && element === pair.semantic ? pair.value : '';
-    if (element.matches(OMITTED_TEXT_SELECTOR) || (excludeCode && protectedElement(element)) || !visible(element)) return "";
+    if (element.matches(omitted) || (excludeCode && protectedElement(element)) || !visible(element)) return "";
     return Array.from(element.childNodes).map((child) => text(child, excludeCode)).join("");
   };
   const headingStyle = (element: Element): boolean => {
@@ -221,7 +226,7 @@ function createReader(document: Document) {
       || computed?.fontWeight === "bold"
       || (Number.isFinite(parentSize) && size >= parentSize * 1.2);
   };
-  return { visible, boundary, containsBoundary, text, headingStyle, translatable, protectedElement, inlineMath };
+  return { visible, boundary, containsBoundary, text, headingStyle, translatable, protectedElement, inlineMath, layout, omitted, excluded };
 }
 
 type Reader = ReturnType<typeof createReader>;
@@ -273,7 +278,7 @@ function directRanges(element: HTMLElement, reader: Reader): SourceRange[] {
     if (child.nodeType === child.ELEMENT_NODE) {
       const inline = child as Element;
       if (inline.matches(GENERATED_SELECTOR)) continue;
-      if (inline.matches(OMITTED_TEXT_SELECTOR) || (!reader.inlineMath(inline) && !reader.visible(inline))
+      if (inline.matches(reader.omitted) || (!reader.inlineMath(inline) && !reader.visible(inline))
         || reader.boundary(inline) || reader.containsBoundary(inline)) {
         flush();
         continue;
@@ -304,13 +309,15 @@ function eligible(element: HTMLElement, nodes: Node[], source: string, reader: R
     if (child.matches("a")) links.push(child);
     links.push(...child.querySelectorAll("a"));
   }
-  const heading = !!element.closest(HEADING_SELECTOR);
+  const title = reader.layout?.titles && element.closest(reader.layout.titles);
+  const heading = title || !!element.closest(HEADING_SELECTOR);
   const linkTexts = links.map((link) => normalize(reader.text(link))).filter(Boolean);
   const linkedText = element.closest("a") ? source : linkTexts.join("");
   const linkDensity = linkedText.replace(/\s+/g, "").length / source.replace(/\s+/g, "").length;
   // Apply the same menu check to p/li and generic blocks. A single linked title
   // is still useful article text, unlike a row of visible, nonempty navigation links.
   if (linkDensity >= 0.8 && !(heading && linkTexts.length <= 1)) return false;
+  if (title || reader.layout && element.matches(reader.layout.roots)) return true;
 
   // A styled inline wrapper may own a short run inside a semantic paragraph.
   if (element.matches(SEMANTIC_SELECTOR) || element.parentElement?.closest(SEMANTIC_SELECTOR)
@@ -339,10 +346,10 @@ export function sameRange(left: SourceRange, right: SourceRange): boolean {
 /** Re-read this host only; node identity matters even when replacement text is identical. */
 export function rangeStillMatches(range: SourceRange): boolean {
   const { element } = range;
-  if (!element.isConnected || element.closest(OMITTED_TEXT_SELECTOR)) return false;
+  if (!element.isConnected) return false;
   if (range.nodes.some((node) => node.parentNode !== element)) return false;
   const reader = createReader(element.ownerDocument);
-  return reader.visible(element) && directRanges(element, reader).some((current) => sameRange(range, current));
+  return !element.closest(reader.excluded) && reader.visible(element) && directRanges(element, reader).some((current) => sameRange(range, current));
 }
 
 /** Re-read only known hosts after text edits; structural/scope edits use collectRanges. */
@@ -350,7 +357,7 @@ export function collectHostRanges(elements: Iterable<HTMLElement>): SourceRange[
   const hosts = [...elements];
   if (!hosts.length) return [];
   const reader = createReader(hosts[0].ownerDocument);
-  return hosts.flatMap(element => element.isConnected && !element.closest(NON_CONTENT_SELECTOR)
+  return hosts.flatMap(element => element.isConnected && !element.closest(reader.excluded)
     && reader.visible(element) ? directRanges(element, reader) : []);
 }
 
@@ -451,7 +458,7 @@ export function collectRanges(document: Document): SourceRange[] {
     const allowedHeaders = new Set(roots.map((root) => root.closest("header")));
     const ranges: SourceRange[] = [];
     const visit = (element: HTMLElement): void => {
-      if (element.closest(NON_CONTENT_SELECTOR) || !reader.visible(element)) return;
+      if (element.closest(reader.excluded) || !reader.visible(element)) return;
       if (element.tagName === "HEADER" && !element.closest(CONTENT_ROOT_SELECTOR) && !allowedHeaders.has(element)) return;
       ranges.push(...directRanges(element, reader));
       for (const child of element.children) {
@@ -462,11 +469,17 @@ export function collectRanges(document: Document): SourceRange[] {
     for (const root of roots) visit(root);
     return ranges;
   };
-  let roots = outermost(mains);
+  const landmarks = reader.layout ? outermost(Array.from(document.querySelectorAll<HTMLElement>(reader.layout.roots))
+    .filter(root => reader.visible(root) && !root.closest(reader.excluded))) : [];
+  let roots = landmarks.length ? landmarks : outermost(mains);
   let ranges = collect(roots);
+  if (!ranges.length && landmarks.length) {
+    roots = outermost(mains);
+    ranges = collect(roots);
+  }
   // A declared main/article is a scope hint, not proof that it contains text.
   // Check its own candidates before adjacent titles can mask an empty root.
-  if (!ranges.length || ranges.every(range => range.source.length < 24)) {
+  if (!ranges.length || (roots !== landmarks && ranges.every(range => range.source.length < 24))) {
     const articles = outermost(Array.from(document.querySelectorAll<HTMLElement>("article"))
       .filter((element) => reader.visible(element) && !element.closest(NON_CONTENT_SELECTOR)));
     const articleRanges = collect(articles);
@@ -476,7 +489,7 @@ export function collectRanges(document: Document): SourceRange[] {
     }
   }
   if (!ranges.length) { roots = [document.body]; ranges = collect(roots); }
-  const externalTitles = outermost(roots.flatMap((root) => precedingHeadings(root, reader)))
+  const externalTitles = outermost(roots === landmarks ? [] : roots.flatMap((root) => precedingHeadings(root, reader)))
     .filter((title) => !roots.some((root) => root.contains(title)));
   ranges.push(...collect(externalTitles));
   assignReadingPriorities(ranges, roots, reader);

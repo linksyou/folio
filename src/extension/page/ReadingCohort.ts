@@ -16,7 +16,9 @@ function outputVisible(output: HTMLElement): boolean {
 }
 
 /** Undefined means this environment has no Range geometry (not a hidden run). */
-function sourceRangeRects(range: SourceRange): DOMRect[] | undefined {
+function sourceRangeRects(range: SourceRange, rects?: Map<SourceRange, DOMRect[]>): DOMRect[] | undefined {
+  const measured = rects?.get(range);
+  if (measured) return measured;
   const document = range.element.ownerDocument;
   const first = range.nodes[0];
   const last = range.nodes[range.nodes.length - 1];
@@ -24,21 +26,28 @@ function sourceRangeRects(range: SourceRange): DOMRect[] | undefined {
   const selection = document.createRange();
   selection.setStartBefore(first);
   selection.setEndAfter(last);
-  return typeof selection.getClientRects === "function" ? Array.from(selection.getClientRects()) : undefined;
+  if (typeof selection.getClientRects !== "function") return;
+  const boxes = Array.from(selection.getClientRects());
+  rects?.set(range, boxes);
+  return boxes;
 }
 
 /** Vertical extent of this original run, excluding translations and nested lists. */
-export function sourceRangeBounds(range: SourceRange, output?: HTMLElement): Pick<DOMRect, "top" | "bottom"> | undefined {
+export function sourceRangeBounds(range: SourceRange, output?: HTMLElement, layout?: Map<SourceRange, DOMRect[]>): Pick<DOMRect, "top" | "bottom"> | undefined {
   if (output) return output.getBoundingClientRect();
-  const rects = sourceRangeRects(range);
+  const rects = sourceRangeRects(range, layout);
   if (!rects) return range.element.getBoundingClientRect();
-  const boxes = rects.filter((rect) => rect.width > 0 && rect.height > 0);
-  if (!boxes.length) return undefined;
-  return { top: Math.min(...boxes.map((rect) => rect.top)), bottom: Math.max(...boxes.map((rect) => rect.bottom)) };
+  let top = Infinity, bottom = -Infinity;
+  for (const rect of rects) {
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    top = Math.min(top, rect.top);
+    bottom = Math.max(bottom, rect.bottom);
+  }
+  return top === Infinity ? undefined : { top, bottom };
 }
 
 /** Measure the source run, not a parent list item's entire nested subtree. */
-export function sourceRangeVisible(range: SourceRange, output?: HTMLElement): boolean {
+export function sourceRangeVisible(range: SourceRange, output?: HTMLElement, layout?: Map<SourceRange, DOMRect[]>): boolean {
   const document = range.element.ownerDocument;
   const height = document.defaultView?.innerHeight || 800;
   const width = document.defaultView?.innerWidth || 1_024;
@@ -47,7 +56,7 @@ export function sourceRangeVisible(range: SourceRange, output?: HTMLElement): bo
   // Translation-only mode may hide the original run, but the displayed output
   // still occupies the reader's screen. Bilingual source sampling ignores it.
   if (output) return outputVisible(output);
-  const rects = sourceRangeRects(range);
+  const rects = sourceRangeRects(range, layout);
   if (rects) return rects.some(visible);
   // JSDOM has no layout/Range geometry. This fallback does not affect Chromium.
   const rect = range.element.getBoundingClientRect();

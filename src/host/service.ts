@@ -196,7 +196,7 @@ export class HostService {
               }
             } : undefined;
             const translated = await this.providers.translate(settings, command.blocks, signal, progress,
-              (stage, values) => this.timings.mark(stage, identity, values));
+              (stage, values) => this.timings.mark(stage, identity, values), command.kind);
             await this.waitForSettingsWrites(signal);
             const latest = await this.status(signal);
             if (signal.aborted || generation !== this.generation) {

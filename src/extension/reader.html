@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>翻译文件 · Folio</title>
+  <link rel="icon" href="icons/icon-32.png">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="reader.css">
+</head>
+<body class="reader-page">
+  <header class="reader-header">
+    <div class="brand-title"><img alt="" class="brand-icon" src="icons/icon-128.png">Folio</div>
+    <button id="change-file" class="text-button" hidden>换文件</button>
+    <h1 id="filename" hidden></h1>
+    <button id="reader-options" class="icon-button" aria-label="打开 Folio 设置">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+    </button>
+  </header>
+  <input id="file" type="file" accept=".txt,.md,.markdown,.vtt,.srt,.pdf,.epub,.docx" hidden>
+  <input id="media-file" type="file" accept="video/*" hidden>
+  <main>
+    <p id="file-error" role="alert" class="error" hidden></p>
+    <section id="welcome" class="welcome" aria-labelledby="welcome-title">
+      <div id="drop-zone">
+        <svg class="page-mark" viewBox="0 0 70 64" aria-hidden="true">
+          <path d="M18 11h31a4 4 0 0 1 4 4v39H18z" transform="rotate(-10 35 32)"/>
+          <path d="M24 9h24l10 10v35a3 3 0 0 1-3 3H24a3 3 0 0 1-3-3V12a3 3 0 0 1 3-3Z"/>
+          <path d="M47 9v9a2 2 0 0 0 2 2h9M30 29h18M30 36h18M30 43h11"/>
+        </svg>
+        <h1 id="welcome-title">翻译文件</h1>
+        <p class="muted">PDF · Word 文档 · EPUB · TXT · Markdown · SRT · VTT</p>
+        <button class="primary" id="choose">选择文件</button>
+        <p id="drag-hint" class="muted">或将文件拖到这里</p>
+      </div>
+      <p id="privacy" class="muted">先在本机预览。开始翻译后，文字才会发给你选择的模型。</p>
+    </section>
+    <p id="opening" role="status" hidden></p>
+    <section id="reading" hidden>
+      <div class="reader-tools">
+        <div class="reader-row">
+          <div class="reader-description">
+            <strong id="target"></strong>
+            <span id="file-progress" aria-live="polite"></span>
+          </div>
+          <div class="reader-actions">
+            <button id="pair" hidden>配视频</button>
+            <button id="bilingual" aria-pressed="true">双语</button>
+            <button id="translate" class="primary">开始翻译</button>
+            <button id="download" class="primary" hidden>下载双语版</button>
+          </div>
+        </div>
+        <progress id="completion" aria-label="翻译进度" hidden></progress>
+      </div>
+      <div class="reader-layout">
+        <div id="local-media" hidden>
+          <video controls playsinline preload="metadata" aria-label="本地视频"></video>
+          <button id="remove-media" class="text-button">移除视频</button>
+        </div>
+        <div class="reading-column">
+          <p id="file-note" class="muted"></p>
+          <article id="passages" aria-label="文件正文"></article>
+        </div>
+      </div>
+    </section>
+  </main>
+  <template id="edit-action">
+    <button class="edit-action icon-button" type="button">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4 4 4M4 20l4.6-1L21 6.6 17.4 3 5 15.4 4 20Z"/></svg>
+    </button>
+  </template>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form id="editor-form" novalidate>
+      <h2 id="editor-title">修改译文</h2>
+      <p id="edit-source"></p>
+      <textarea id="edit-text" aria-label="译文" rows="4" autofocus spellcheck="false" aria-describedby="edit-note"></textarea>
+      <p id="edit-note"></p>
+      <p id="edit-error" class="error" role="alert" hidden></p>
+      <div class="button-row">
+        <button type="button" class="text-button" id="undo-edit">还原初译</button>
+        <button type="button" id="cancel-edit">取消</button>
+        <button type="submit" id="save-edit" class="primary">保存修改</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="replace" aria-labelledby="replace-title">
+    <h2 id="replace-title">换一份文件？</h2>
+    <p id="replace-note">当前翻译会停止。尚未下载的译文会丢失。</p>
+    <form method="dialog" novalidate class="button-row">
+      <button value="cancel" autofocus>继续阅读</button>
+      <button id="confirm" value="replace" class="primary">换文件</button>
+    </form>
+  </dialog>
+  <script type="module" src="reader.js"></script>
+</body>
+</html>
