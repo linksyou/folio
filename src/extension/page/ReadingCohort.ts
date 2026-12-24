@@ -15,6 +15,11 @@ function outputVisible(output: HTMLElement): boolean {
     && rect.right > 0 && rect.left < width;
 }
 
+// A Range remains live until collected. Thousands of them make Chromium
+// adjust thousands of boundary points on every removal. Keep one measuring
+// cursor per root. Only the returned rectangle snapshots survive a read.
+const cursors = new WeakMap<Node, Range>();
+
 /** Undefined means this environment has no Range geometry (not a hidden run). */
 function sourceRangeRects(range: SourceRange, rects?: Map<SourceRange, DOMRect[]>): DOMRect[] | undefined {
   const measured = rects?.get(range);
@@ -23,10 +28,18 @@ function sourceRangeRects(range: SourceRange, rects?: Map<SourceRange, DOMRect[]
   const first = range.nodes[0];
   const last = range.nodes[range.nodes.length - 1];
   if (!first?.isConnected || !last?.isConnected) return [];
-  const selection = document.createRange();
-  selection.setStartBefore(first);
-  selection.setEndAfter(last);
-  if (typeof selection.getClientRects !== "function") return;
+  const root = first.getRootNode();
+  let selection = cursors.get(root);
+  if (!selection) {
+    selection = document.createRange();
+    if (typeof selection.getClientRects !== "function") return;
+    cursors.set(root, selection);
+  }
+  if (first === last) selection.selectNode(first);
+  else {
+    selection.setStartBefore(first);
+    selection.setEndAfter(last);
+  }
   const boxes = Array.from(selection.getClientRects());
   rects?.set(range, boxes);
   return boxes;
@@ -60,7 +73,7 @@ export function sourceRangeVisible(range: SourceRange, output?: HTMLElement, lay
   if (rects) return rects.some(visible);
   // JSDOM has no layout/Range geometry. This fallback does not affect Chromium.
   const rect = range.element.getBoundingClientRect();
-  return rect.bottom >= 0 && rect.top <= height;
+  return rect.top < height && (rect.bottom > 0 || rect.top === 0);
 }
 
 /** A fixed set of source versions observed during one reading stop. */
@@ -88,12 +101,18 @@ export class ReadingCohort<T extends ReadingBlock> {
   constructor(private readonly timings: TimingLog) {}
 
   /** Capture timing now; choose membership after the merged scroll reaches its final viewport. */
-  deferScroll(jobId: string, blocks: T[]): void {
+  deferScroll(jobId: string, blocks: T[], expand = false): void {
     if (!this.deferred) {
       this.end();
-      this.deferred = { jobId, started: performance.now(), first: new Map(), finished: new Map(),
-        before: new Map(blocks.map((block) => [block, { text: block.output?.textContent ?? "", status: block.status,
-          available: Boolean(block.output?.textContent?.trim()) && outputVisible(block.output!) }])) };
+      this.deferred = { jobId, started: performance.now(), first: new Map(), finished: new Map(), before: new Map() };
+      expand = true;
+    }
+    // A second scroll in the same frame may jump outside the first shortlist.
+    // Keep the original timestamps and only fill missing entries.
+    if (expand) for (const block of blocks) {
+      if (this.deferred.before.has(block)) continue;
+      const text = block.output?.textContent ?? "";
+      this.deferred.before.set(block, { text, status: block.status, available: !!text.trim() && outputVisible(block.output!) });
     }
     this.observeDeferred();
   }

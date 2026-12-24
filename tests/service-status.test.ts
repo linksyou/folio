@@ -54,6 +54,21 @@ function command(settingsRevision: string, jobId = "job"): Extract<HostCommand, 
   return { type: "translate", settingsRevision, jobId, batchId: "batch", blocks: [{ id: "p1", text: "source paragraph" }] };
 }
 
+test("only the changed dedicated Chinese prompt leaves its earlier cache namespace", async () => {
+  const read = async (model: string, targetLanguage: "zh-CN" | "ja") => {
+    const { service, state } = fixture();
+    state.settings.customModel = model;
+    state.settings.targetLanguage = targetLanguage;
+    const status = await service.status();
+    assert.equal(status.settingsRevision, status.cacheRevision);
+    return status.settingsRevision;
+  };
+  // Deliberately reuse a settings revision to isolate the prompt change.
+  const previous = await read("general", "zh-CN");
+  assert.equal(await read("Hy-MT2-1.8B","ja"), previous);
+  assert.notEqual(await read("Hy-MT2-1.8B","zh-CN"), previous);
+});
+
 test("translation validates two preflight snapshots and retains the final freshness check", async (t) => {
   const f = fixture();
   const revision = (await f.service.status()).settingsRevision;

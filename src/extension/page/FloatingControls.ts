@@ -1,9 +1,9 @@
+import { floatingView } from "./floating-view.js";
 import type { PageAction, PageState, Result } from "../../shared/protocol.js";
 import { pageError, pageFeedback } from "../../shared/page-feedback.js";
 
 export interface FloatingPosition { edge: "left" | "right"; ratio: number }
 export interface FloatingControlsCallbacks {
-  iconUrl: string;
   action(action: PageAction): Promise<Result<PageState> | void>;
   openSettings?(): Promise<unknown>;
   savePosition?(position: FloatingPosition): Promise<unknown>;
@@ -11,60 +11,6 @@ export interface FloatingControlsCallbacks {
 
 const BUTTON_SIZE = 40;
 const MARGIN = 14;
-const CSS = `
-  :host {
-    all: initial;
-    position: fixed !important; width: 40px !important; height: 40px !important;
-    margin: 0 !important; padding: 0 !important; border: 0 !important;
-    z-index: 2147483646 !important;
-    font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
-    direction: ltr !important;
-  }
-  :host([hidden]) { display: none !important; }
-  .trigger {
-    box-sizing: border-box; display: grid; place-items: center;
-    width: 40px; height: 40px; padding: 6px;
-    border: 1px solid #909dac20; border-radius: 12px;
-    background: #f8fafcbe; box-shadow: 0 1px 4px #2030470a;
-    opacity: .55; cursor: pointer; user-select: none; touch-action: none;
-    transition: opacity .16s ease;
-  }
-  @media (hover:hover) and (pointer:fine) { .trigger:hover { opacity: .98; } }
-  .trigger:focus-visible { outline: 2px solid #85aed9; outline-offset: 3px; }
-  .trigger[aria-busy="true"] { cursor: progress; }
-  .trigger img { display: block; width: 26px; height: 26px; border-radius: 7px; filter: saturate(.65); pointer-events: none; }
-  :host([data-dragging]) .trigger { cursor: grabbing; opacity: .95; }
-  .announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(100%); white-space: nowrap; }
-  [hidden] { display: none !important; }
-  * { box-sizing: border-box; }
-  button, summary { font: inherit; cursor: pointer; }
-  button { min-height: 32px; border: 1px solid #cbd1da; border-radius: 8px; background: #fff; color: #212b39; padding: 5px 9px; }
-  button:focus-visible, summary:focus-visible { outline: 2px solid #2859bd; outline-offset: 2px; }
-  button:disabled { opacity: .5; cursor: default; }
-  .badge { position: absolute; right: 46px; top: 4px; max-width: calc(100vw - 82px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; box-shadow: 0 2px 7px #20304712; }
-  :host([data-edge="left"]) .badge { right: auto; left: 46px; }
-  .badge[data-problem="true"] { color: #9c3030; border-color: #e8b6b3; }
-  .panel { position: fixed; width: min(300px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: auto; overscroll-behavior: contain; padding: 14px; border: 1px solid #e2e5ea; border-radius: 12px; background: #fff; color: #212b39; box-shadow: 0 4px 20px #20304724; }
-  .heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  .heading strong { font-weight: 600; font-size: 14px; }
-  .close { border: 0; font-size: 16px; padding: 2px 8px; }
-  p { margin: 8px 0; overflow-wrap: anywhere; }
-  .progress { color: #59677c; font-size: 12px; font-variant-numeric: tabular-nums; }
-  .primary { width: 100%; margin-top: 4px; background: #2859bd; color: #fff; border-color: #2859bd; }
-  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-  summary { margin-top: 10px; color: #59677c; }
-  details p { color: #59677c; font-size: 12px; }
-  @media (prefers-color-scheme: dark) {
-    .trigger { background: #dfe5ed0d; border-color: #dfe5ed18; box-shadow: none; opacity: .5; }
-    .trigger:focus-visible { opacity: .98; }
-    button, .panel { background: #20242b; color: #e6e9ef; border-color: #48515e; }
-    .badge[data-problem="true"] { color: #ffb8b1; border-color: #a96767; }
-    .progress, summary, details p { color: #b1b8c4; }
-    .primary { background: #315fc0; color: #fff; border-color: #315fc0; }
-  }
-  @media (pointer:coarse) { button, summary { min-height: 44px; } }
-  @media (prefers-reduced-motion: reduce) { .trigger { transition: none; } }
-`;
 
 /** Fixed, non-modal controls; never insert feedback into the article's layout. */
 export class FloatingControls {
@@ -73,6 +19,7 @@ export class FloatingControls {
   private readonly announcement: HTMLSpanElement;
   private readonly badge: HTMLButtonElement;
   private readonly panel: HTMLElement;
+  private readonly more: HTMLDetailsElement;
   private readonly message: HTMLElement;
   private readonly progress: HTMLElement;
   private readonly primary: HTMLButtonElement;
@@ -91,34 +38,20 @@ export class FloatingControls {
   private drag: { id: number; x: number; y: number; top: number; moved: boolean } | undefined;
   private readonly cleanup: Array<() => void> = [];
 
-  constructor(private readonly document: Document, private readonly callbacks: FloatingControlsCallbacks) {
+  constructor(document: Document, private readonly callbacks: FloatingControlsCallbacks) {
     if (!document.defaultView) throw new Error("Floating controls require a document window");
     this.view = document.defaultView;
     this.host = document.createElement("div");
     this.host.dataset.folioUi = "floating";
     const root = this.host.attachShadow({ mode: "open" });
-    root.innerHTML = `<style>${CSS}</style>
-      <button class="trigger" type="button" aria-controls="folio-panel"><img alt="" draggable="false" /></button>
-      <button class="badge" type="button" aria-controls="folio-panel" hidden></button>
-      <section class="panel" id="folio-panel" role="region" aria-label="Folio 翻译状态" hidden>
-        <div class="heading"><strong>Folio · 页面翻译</strong><button class="close" type="button" aria-label="关闭翻译面板">×</button></div>
-        <p class="message"></p><p class="progress"></p>
-        <button class="primary" type="button"></button>
-        <div class="actions">
-          <button data-action="retry" type="button"></button>
-          <button data-action="restore" type="button">恢复原文</button>
-          <button data-action="stop" type="button">停止持续翻译</button>
-        </div>
-        <details><summary>更多操作</summary><p>忽略已有缓存，重新生成全部正文译文。</p><button data-action="retranslate" type="button">全部重新翻译</button></details>
-      </section>
-      <span class="announcement" role="status" aria-live="polite" aria-atomic="true"></span>`;
+    floatingView(root);
+    this.more = root.querySelector("details")!;
     this.trigger = root.querySelector(".trigger")!;
     this.badge = root.querySelector(".badge")!;
     this.panel = root.querySelector(".panel")!;
     this.message = root.querySelector(".message")!;
     this.progress = root.querySelector(".progress")!;
     this.primary = root.querySelector(".primary")!;
-    root.querySelector("img")!.src = callbacks.iconUrl;
     this.announcement = root.querySelector(".announcement")!;
     this.listen(this.trigger, "click", (event) => {
       if (this.suppressClick && (event as MouseEvent).detail !== 0) return;
@@ -128,14 +61,21 @@ export class FloatingControls {
     this.listen(this.badge, "click", () => this.setPanelOpen(!this.panelOpen));
     this.listen(root.querySelector(".close")!, "click", () => this.setPanelOpen(false));
     this.listen(this.primary, "click", () => void this.perform(pageFeedback(this.state).primary));
-    this.listen(this.panel.querySelector("details")!, "toggle", () => this.layout());
+    const dismissOutside = (event: Event) => {
+      if (this.panelOpen && !event.composedPath().includes(this.host)) this.setPanelOpen(false, false);
+    };
+    this.listen(document, "pointerdown", dismissOutside, true);
+    this.listen(document, "focusin", dismissOutside, true);
     for (const button of root.querySelectorAll<HTMLButtonElement>("[data-action]")) {
       this.listen(button, "click", () => void this.perform(button.dataset.action as PageAction));
     }
     this.listen(this.host, "keydown", (event) => {
       if ((event as KeyboardEvent).key === "Escape" && this.panelOpen) {
         event.stopPropagation();
-        this.setPanelOpen(false);
+        if (this.more.open) {
+          this.more.open = false;
+          this.more.querySelector("summary")!.focus({ preventScroll: true });
+        } else this.setPanelOpen(false);
       }
     });
     this.listen(this.trigger, "pointerdown", (event) => this.startDrag(event as PointerEvent));
@@ -153,16 +93,25 @@ export class FloatingControls {
     this.stateRevision += 1;
     this.state = { ...state };
     const feedback = pageFeedback(state);
-    const key = feedback.problem ? `${state.error?.code}:${state.failed}` : "";
+    // Keep partial results readable. Only a blocked session needs attention
+    // without an explicit click, and stopping must never open the panel.
+    const blocked = state.status === "paused" || state.status === "error" || state.status === "failed";
+    const key = blocked ? `${state.status}:${state.error?.code}` : "";
     if (key && key !== this.failureKey && !feedback.working) this.panelOpen = true;
     if (!feedback.working) this.failureKey = key;
     if (state.status === "idle") { this.panelOpen = false; this.failureKey = ""; }
     this.render();
   }
 
+  setQuickOpen(open: boolean) {
+    if (open && this.panelOpen) this.setPanelOpen(false, false);
+    this.host.toggleAttribute("data-quick-open", open);
+  }
+
   setEnabled(enabled: boolean): void {
     if (this.disposed) return;
     this.enabled = enabled;
+    if (!enabled && this.panelOpen) this.setPanelOpen(false, false);
     this.host.hidden = !enabled;
   }
 
@@ -183,16 +132,17 @@ export class FloatingControls {
     this.host.remove();
   }
 
-  private listen(target: EventTarget, type: string, listener: EventListener): void {
-    target.addEventListener(type, listener);
-    this.cleanup.push(() => target.removeEventListener(type, listener));
+  private listen(target: EventTarget, type: string, listener: EventListener, capture = false): void {
+    target.addEventListener(type, listener, capture);
+    this.cleanup.push(() => target.removeEventListener(type, listener, capture));
   }
 
-  private setPanelOpen(open: boolean): void {
-    // Only return focus when the reader explicitly closes a focused control.
-    if (!open && this.panel.contains(this.host.shadowRoot!.activeElement)) this.trigger.focus({ preventScroll: true });
+  private setPanelOpen(open: boolean, restoreFocus = true): void {
+    const ownedFocus = this.panel.contains(this.host.shadowRoot!.activeElement);
     this.panelOpen = open;
     this.render();
+    if (open) this.primary.focus({ preventScroll: true });
+    else if (restoreFocus && ownedFocus) this.trigger.focus({ preventScroll: true });
   }
 
   private render(): void {
@@ -202,21 +152,30 @@ export class FloatingControls {
     this.trigger.setAttribute("aria-label", label);
     this.trigger.setAttribute("aria-expanded", String(this.panelOpen));
     this.trigger.setAttribute("aria-busy", String(this.pending));
-    this.badge.hidden = this.state.status === "idle" && !this.pending;
-    this.badge.textContent = this.pending ? "正在处理…" : feedback.working
-      ? `已翻译 ${this.state.completed} / ${this.state.total} 段`
-      : feedback.problem ? this.state.failed ? `${this.state.failed} 段失败 · 查看` : "翻译受阻 · 查看"
-      : this.state.status === "stopped" ? "已停止 · 查看"
-      : this.state.completed ? `已翻译 ${this.state.completed} / ${this.state.total} 段`
-      : this.state.skipped ? `${this.state.skipped} 段无需翻译` : "等待正文 · 查看";
+    const { total, completed, failed, skipped = 0 } = this.state;
+    const count = total > skipped ? `${completed} / ${total-skipped}` : "";
+    this.trigger.style.setProperty("--progress", total ? (completed + skipped) / total * 100 + "%" : "0%");
+    this.trigger.title = this.state.status === "idle" ? label : feedback.working ? feedback.progress : feedback.message;
+    this.badge.hidden = this.panelOpen || !feedback.problem && !feedback.working;
+    this.badge.textContent = feedback.working ? count : failed ? `${failed} 段失败` : "翻译受阻";
     this.badge.dataset.problem = String(feedback.problem);
     this.badge.setAttribute("aria-expanded", String(this.panelOpen));
     this.panel.hidden = !this.panelOpen;
-    this.message.textContent = feedback.message;
-    this.progress.textContent = feedback.progress;
-    this.progress.hidden = this.state.total === 0 || feedback.problem && !feedback.working && this.state.completed > 0;
+    if (!this.panelOpen || feedback.working) this.more.open = false;
+    this.announcement.textContent = feedback.working ? feedback.progress : feedback.message;
+    if (!this.panelOpen) return;
+    this.message.hidden = !feedback.problem && (feedback.working || !!completed);
+    this.message.textContent = this.state.error ? pageError(this.state.error).message : feedback.message;
+    this.progress.textContent = count;
+    this.progress.hidden = !total;
     this.primary.textContent = feedback.label;
     this.primary.disabled = this.pending;
+    // When every paragraph has failed, the original is still on screen.
+    // Retain the reset action, but make space for the actionable error.
+    const reset = this.panel.querySelector<HTMLButtonElement>('[data-action="restore"]')!;
+    const secondary = this.panel.querySelector<HTMLElement>(".actions")!;
+    const slot = feedback.problem && !feedback.working && !completed ? this.more : secondary;
+    if (reset.parentElement !== slot) slot.append(reset);
     for (const button of this.panel.querySelectorAll<HTMLButtonElement>("[data-action]")) {
       const action = button.dataset.action;
       button.disabled = this.pending;
@@ -229,8 +188,7 @@ export class FloatingControls {
       if (action === "stop") button.hidden ||= !feedback.stoppable;
       if (action === "retranslate") button.disabled ||= feedback.working;
     }
-    this.panel.querySelector("details")!.hidden = this.state.total === 0;
-    this.announcement.textContent = feedback.working ? feedback.progress : feedback.message;
+    this.more.hidden = this.state.total === 0 || feedback.working;
     this.layout();
   }
 
@@ -268,12 +226,8 @@ export class FloatingControls {
     this.host.style.setProperty("top", `${this.top}px`, "important");
     this.host.style.setProperty("left", this.position.edge === "left" ? `${MARGIN}px` : "auto", "important");
     this.host.style.setProperty("right", this.position.edge === "right" ? `${MARGIN}px` : "auto", "important");
-    this.panel.style.left = this.position.edge === "left" ? `${MARGIN}px` : "auto";
-    this.panel.style.right = this.position.edge === "right" ? `${MARGIN}px` : "auto";
-    const below = this.top + BUTTON_SIZE + 8;
-    const panelTop = below + this.panel.offsetHeight <= this.view.innerHeight - MARGIN
-      ? below : this.top - this.panel.offsetHeight - 8;
-    this.panel.style.top = `${Math.max(MARGIN, panelTop)}px`;
+    if (!this.panelOpen) return;
+    this.panel.style.setProperty("--anchor", `${this.top + BUTTON_SIZE / 2}px`);
   }
 
   private startDrag(event: PointerEvent): void {

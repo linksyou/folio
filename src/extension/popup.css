@@ -1,0 +1,138 @@
+/* The extension bubble takes its intrinsic size from the document. */
+html, .popup { width: 356px; min-width: 356px; }
+.panel { padding: 12px 24px 6px; }
+.popup-header, .format-row, .segments, .preset-control, .language-choice,
+#model-trigger, .feedback, .recovery, #more summary, .rule-choice, #model-form :is(header,footer) {
+  display: flex; align-items: center;
+}
+.popup-header { gap: 8px; height: 48px; }
+.brand-title { margin-right: auto; user-select: none; }
+#model-trigger {
+  flex: 0 1 auto; min-width: 0; max-width: 46%; gap: 5px; padding: 0 7px; min-height: 44px;
+  color: var(--muted); background: transparent; font-size: 13px;
+}
+#model-name, #site-summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#open-options { color: var(--ink); width: 44px; height: 44px; margin-right: -11px; }
+#open-options svg { width: 19px; height: 19px; }
+#model-trigger svg, .language-choice svg, .preset-control svg, .rule-choice svg {
+  width: 15px; height: 15px; stroke-width: 1.65; pointer-events: none; color: var(--muted);
+}
+
+/* The verb and arrow share one button, with a separate language target below. */
+.translate-section { margin-top: 24px; }
+.main-action { position: relative; }
+#start {
+  display: block; width: 100%; color: var(--ink); background: transparent;
+  font: 600 34px/1.36 var(--song); text-align: left; letter-spacing: .042em; white-space: nowrap;
+  padding: 0 56px 5px 0; height: 54px; border: 0; transform: none;
+}
+#start.long { font-size: 25px; letter-spacing: .018em; }
+#start[data-action="retry"] { font-size: 25px; font-variant-numeric: tabular-nums; }
+#start.long[data-action="retry"] { font-size: 21px; }
+#start::after { content: ""; position: absolute; top: 18px; right: 0; width: 52px; height: 52px; border-radius: 50%; }
+.direction {
+  position: absolute; right: 0; top: 18px; padding: 11px; height: 51px; width: 51px;
+  color: var(--on-action); background: var(--action); stroke-width: 1.23; border-radius: 50%;
+  pointer-events: none; transition: background-color .17s var(--ease), transform .115s var(--ease);
+}
+#start:disabled + .direction { opacity: .58; }
+#start:is([data-action=stop],[data-action=restore],[data-action=retry],[data-action=settings]) + .direction .forward,
+.direction :not(.forward) { display: none; }
+#start[data-action=stop] + .direction .halt,
+#start[data-action=restore] + .direction .undo,
+#start[data-action=retry] + .direction .retry,
+#start[data-action=settings] + .direction .open { display: inline; }
+#start:focus-visible { outline: 0; }
+#start:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 4px; }
+#start:enabled:active + .direction { transform: scale(.94); }
+.language-choice { position: relative; height: 41px; width: fit-content; gap: 10px; color: var(--muted); }
+.language-choice .to { width: 18px; height: 18px; stroke-width: 1.35; }
+.popup select { background: transparent; font-weight: 500; font-size: 13px; border: 0; }
+.popup select option { color: var(--ink); background: var(--paper); }
+.popup .language-choice select {
+  min-width: 87px; height: 41px; padding: 0 20px 0 0; color: var(--ink);
+  font-size: 14px; font-weight: 600; line-height: 1.4; border-radius: 0;
+}
+.language-choice svg:last-child, .preset-control svg, .rule-choice svg { position: absolute; right: 0; }
+.meter { height: 2px; margin-top: 5px; background: var(--rule); overflow: hidden; }
+.meter span { display: block; width: 100%; height: 100%; background: var(--action); transform-origin: left; transition: transform .17s var(--ease); }
+.feedback { flex-wrap: wrap; column-gap: 8px; color: var(--muted); font-size: 12px; }
+.feedback:has(>p:not([hidden]):not(:empty), .recovery button:not([hidden])) { margin-top: 7px; }
+#progress-text { font-variant-numeric: tabular-nums; font-size: 12px; }
+.recovery { gap: 5px; margin-left: auto; }
+.recovery button { padding: 3px 6px; border: none; min-height: 34px; background: transparent; color: var(--accent); font-size: 12px; }
+#error { font-size: 13px; margin: 9px 0 -1px; padding: 8px 10px; }
+
+
+.format-row { justify-content: space-between; margin-top: 13px; height: 55px; }
+.segments { margin-left: -9px; }
+.segments:has(#translation-only:checked) { --choice: 1; }
+.segments input { margin: 0; appearance: none; position: absolute; inset: 0; width: 100%; height: 100%; border-radius: var(--radius); }
+.segments span { pointer-events: none; font-size: 14px; line-height: 20px; transition: color .115s var(--ease); }
+.preset-control { position: relative; color: var(--muted); }
+.preset-control select { padding: 0 20px 0 42px; text-align: right; width: 106px; min-height: 44px; }
+.sample-type {
+  position: absolute; right: 64px; padding: 0 3px; color: var(--ink); width: 27px;
+  font: 500 17px/19px var(--book); letter-spacing: -.4px; pointer-events: none;
+}
+.sample-type[data-preset=border] { border-inline-start: 1px solid var(--accent); right: 50px; }
+.sample-type[data-preset=underline] { text-decoration: underline var(--accent); text-underline-offset: 3px; }
+.sample-type[data-preset=background] { border-radius: 2px; background: var(--tint); right: 50px; }
+.popup-tools {
+  display: flex; height: 61px; border-top: 1px solid var(--rule);
+  align-items: center; justify-content: space-between; gap: 6px;
+}
+.popup-tools .tile {
+  display: flex; gap: 6px; align-items: center; padding: 0; height: 44px; font: 500 13px/18px var(--text);
+  background: transparent; border: 0; color: var(--ink); transition: color .115s var(--ease);
+}
+.tile span { white-space: nowrap; }
+.tile svg { width: 18px; height: 18px; color: var(--muted); }
+.tile .go { width: 15px; height: 15px; stroke-width: 1.45; }
+.tile .switch { height: 16px; width: 28px; padding: 2px; margin-left: 2px; }
+.tile .switch::after { width: 12px; height: 12px; }
+.tile .switch:checked::after { transform: translateX(12px); }
+.tile:has(input:disabled) { cursor: default; }
+@media (hover:hover) and (pointer:fine) {
+  .tile:not(:has(input:disabled)):hover, #model-trigger:enabled:hover,
+  .preset-control:hover, .rule-choice:hover, .language-choice select:enabled:hover { color: var(--accent); background: transparent; }
+  #start:enabled:hover + .direction { background: var(--hover); transform: translateX(2px); }
+  #start:enabled:active + .direction { transform: scale(.94); }
+}
+#video-controls { display: flex; align-items: center; gap: 6px; margin: 4px 0 0; }
+#video-controls button { padding: 4px 6px; font-size: 12px; color: var(--accent); min-height: 34px; }
+#video-info { flex: 1; min-width: 0; font-size: 12px; }
+#add-caption { margin-left: auto; white-space: nowrap; }
+.popup-footer { border-top: 1px solid var(--rule); position: relative; }
+#more summary { width: calc(100% - 94px); height: 47px; gap: 7px; font-size: 12px; color: var(--muted); }
+#more summary svg { width: 16px; height: 16px; }
+#more summary .details-caret { width: 13px; }
+#more[open] .details-caret { transform: rotate(180deg); }
+#more summary:hover { color: var(--accent); }
+.rule-choice { position: absolute; right: 0; top: 0; color: var(--muted); }
+.rule-choice select { text-align: right; font-size: 12px; min-height: 47px; padding: 4px 19px 4px 6px; min-width: 79px; }
+.more-content { display: grid; gap: 8px; padding: 12px 0 3px; border-top: 1px solid var(--rule); font-size: 12px; }
+.new-version { display: flex; flex-wrap: wrap; gap: 5px; }
+.more-content .muted { font-size: 12px; }
+.more-content button, #scope-form input { padding: 5px 8px; font-size: 12px; min-height: 32px; }
+#scope-form { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 8px; align-items: center; }
+.more-content > button { justify-self: start; padding-inline: 0; }
+#model-dialog { border-radius: 12px; width: 318px; padding: 13px 18px 17px; box-shadow: var(--shadow); }
+#model-form :is(header,footer) { justify-content: space-between; }
+#model-form header { font-size: 15px; margin-bottom: 10px; }
+#model-close { font-size: 22px; width: 32px; margin-right: -6px; }
+#model-form :is(input,select) { width: 100%; border: 1px solid var(--line); padding: 10px; }
+#model-form footer { margin-top: 14px; }
+#model-form footer button { min-height: 34px; font-size: 13px; padding-block: 6px; }
+#model-error { margin: 8px 0 0; color: var(--error); font-size: 13px; }
+@media (min-width: 280px) and (max-width: 355px) {
+  html, .popup { min-width: 0; width: 100%; }
+  #model-dialog { width: calc(100vw - 22px); }
+  .popup .panel { padding-inline: 17px; }
+  #start.long { font-size: 22px; }
+  .popup-tools .tile { gap: 4px; }
+}
+@media (forced-colors: active) {
+  .direction { color: ButtonText; border: 1px solid ButtonText; }
+  .segments input { appearance: none; }
+}

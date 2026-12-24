@@ -2,6 +2,7 @@
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 import { strToU8, zipSync } from "fflate";
+import { waves } from "../tests/fixtures/equations.js";
 import { dialogue, story } from "../tests/fixtures/reading.js";
 
 const { version } = JSON.parse(await readFile("dist/extension/manifest.json", "utf8"));
@@ -13,6 +14,7 @@ const files: Record<string, Uint8Array> = {
   "README.md": await readFile("docs/TRY.md"),
   "scripts/install-host.mjs": installer.outputFiles[0].contents,
   "dist/host/main.cjs": await readFile("dist/host/main.cjs"),
+  "examples/waves.md": strToU8(waves+"\n"),
   "examples/lake.md": strToU8("# " + story.map(([line]) => line).join("\n\n") + "\n"),
   "examples/lake.webm": await readFile("tests/fixtures/lake.webm"),
 };
@@ -29,5 +31,6 @@ for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })
   files[file] = await readFile(file);
 }
 const path = "dist/" + name + ".zip";
-await writeFile(path, zipSync({ [name]: files }, { level: 7, mtime: new Date(2000, 0, 1) }));
+const sorted = Object.fromEntries(Object.keys(files).sort().map(file => [file, files[file]]));
+await writeFile(path, zipSync({ [name]: sorted }, { level: 7, mtime: new Date(2000, 0, 1) }));
 console.log(path);

@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type RequestListener } from "node:http";
 import { AppError } from "../../shared/errors.js";
@@ -217,6 +218,18 @@ export interface AuthorizationResult {
   idToken: string;
   scopes: string[];
   credentials: StoredCredentials;
+}
+
+export async function defaultOpenBrowser(url: string): Promise<void> {
+  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "rundll32" : "xdg-open";
+  const args = process.platform === "win32" ? ["url.dll,FileProtocolHandler", url] : [url];
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(command, args, { shell: false, stdio: "ignore" });
+    child.once("error", () => reject(new AppError("BROWSER_UNAVAILABLE", "无法打开系统浏览器，请检查默认浏览器设置。")));
+    child.once("exit", (code) => code === 0
+      ? resolve()
+      : reject(new AppError("BROWSER_UNAVAILABLE", "无法打开系统浏览器，请检查默认浏览器设置。")));
+  });
 }
 
 export async function authorize(options: {

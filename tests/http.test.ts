@@ -182,3 +182,18 @@ test("foreground model discovery supersedes a stalled proxied preparation", asyn
   assert.equal(models.length, 1);
   assert.equal(await prepared, false);
 });
+
+test("default foreground path dispatches without a preparation budget", async (t) => {
+  const setup = await fixture(t, true);
+  environment(t, { HTTP_PROXY: setup.proxyUrl });
+  const http = createHttpTransport();
+  t.after(() => http.close());
+  const preparation = http.prepare("http://folio-models.invalid");
+  // Attach immediately so a broken transport is also reported by the test.
+  const prepared = preparation.then((value) => value, () => false);
+  const models = await new ModelProviders(
+    { accessToken: async () => "fixture-token" }, http.fetch, "http://folio-models.invalid/v1",
+  ).listModels(AbortSignal.timeout(2_000));
+  assert.equal(models.length, 1);
+  assert.equal(await prepared, false);
+});

@@ -17,7 +17,8 @@ export const dialogue = [
   ["We still have time.", "还来得及。"],
   ["What a view!", "真美啊！"],
 ];
-export const dict = Object.fromEntries([...story, ...dialogue, ["A quiet morning", "静谧的清晨"]]);
+export const dict = Object.fromEntries([...story, ...dialogue, ["A quiet morning", "静谧的清晨"],
+  ["⟪FOLIO:0⟫Read the timetable⟪FOLIO:1⟫ before taking the ⟪FOLIO:2⟫.", "请先⟪FOLIO:0⟫查看时刻表⟪FOLIO:1⟫，再调用 ⟪FOLIO:2⟫。"]]);
 export const vtt = "WEBVTT\n\nNOTE keep-local\nDo not send this note\n\n" + dialogue.map(([line], i) =>
   `line-${i}\n00:00:${String(i * 3).padStart(2,"0")}.000 --> 00:00:${String(i * 3 + 3).padStart(2,"0")}.000 align:center\n${line}\n`).join("\n");
 export const markdown = `---

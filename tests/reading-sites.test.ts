@@ -4,6 +4,18 @@ import { JSDOM } from "jsdom";
 import { collectRanges, rangeStillMatches } from "../src/extension/page/extract.js";
 
 const pages: [string, string, string[]][] = [
+  ["developer.mozilla.org", '<article><h1>SomeObject</h1><p>Use the <code>SomeObject</code> type.</p><h2>Details</h2></article>', ["Use the SomeObject type.", "Details"]],
+  ["en.wikipedia.org", '<h1 id="firstHeading">Geometry</h1><div class="mw-parser-output"><p>A circle is round.</p><div class="navbox">More pages</div><p class="reference">An author</p></div>', ["Geometry", "A circle is round."]],
+  ["arxiv.org", '<div class="ltx_page_content"><div class="ltx_authors">Somebody</div><p>The limit exists.</p><div class="ltx_bibliography"><p>Paper one.</p></div></div>', ["The limit exists."]],
+  ["on.substack.com", '<article><p>First edition.</p><p class="paywall">Buy now.</p></article>', ["First edition."]],
+  ["medium.com", '<article><p>Text to read.</p><p class="post-actions">Share here.</p></article>', ["Text to read."]],
+  ["meta.discourse.org", '<div class="topic-body"><div class="cooked"><p>Hello there!</p><p class="post-controls">Like</p></div></div>', ["Hello there!"]],
+  ["youtube.com", '<ytd-comments><span id="author-text">Name</span><div id="content-text">Great lecture!</div><transcript-segment-view-model><p>Do not send this.</p></transcript-segment-view-model></ytd-comments>', ["Great lecture!"]],
+  ["gutenberg.org", '<div class="chapter"><p>When we arrived.</p><p class="pagenum">Twenty-one</p></div>', ["When we arrived."]],
+  ["doc.rust-lang.org", '<div id="mdbook-content"><main><p>Ownership rules.</p><p class="buttons">Copy this block</p></main></div>', ["Ownership rules."]],
+  ["docs.python.org", '<div class="body"><h2>Introduction<a class="headerlink">Copy link</a></h2><p>First create a file.</p></div>', ["Introduction", "First create a file."]],
+  ["nodejs.org", '<div id="apicontent"><p>Streams provide data.</p><p class="srclink">Source</p></div>', ["Streams provide data."]],
+  ["developers.cloudflare.com", '<div class="sl-markdown-content"><p>Use a worker.</p><p class="expressive-code">Runnable code</p></div>', ["Use a worker."]],
   ["github.com", '<h1 class="js-issue-title">Slow builds</h1><div class="comment-body"><p>Retry after a minute.</p><pre>private()</pre><p class="blob-code">secret</p></div>', ["Slow builds", "Retry after a minute."]],
   ["github.com", '<article class="markdown-body"><h2>Usage</h2><p>Run <code>test</code> first.</p><input value="secret"></article>', ["Usage", "Run test first."]],
   ["news.ycombinator.com", '<span class="titleline"><a href="#">A better map</a><span class="sitebit"><a>link.test</a></span></span><div class="commtext">Nice idea.<p>When can we try it?</p><div class="reply">reply</div></div>', ["A better map", "Nice idea.", "When can we try it?"]],

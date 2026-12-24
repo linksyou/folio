@@ -1,10 +1,11 @@
 import { checked, FileError, plainFile, type ReadingFile } from "./document.js";
 import { subtitles } from "./subtitles.js";
+import { simpleMarkdown } from "./simple-markdown.js";
 
 /** Small notes avoid worker startup. Parsing a book must not block file switching. */
 async function markdown(raw: string, signal: AbortSignal): Promise<ReadingFile> {
   if (raw.length < 64 * 1024 || typeof Worker === "undefined") {
-    return (await import("./markdown.js")).markdownFile(raw);
+    return simpleMarkdown(raw) ?? (await import("./markdown.js")).markdownFile(raw);
   }
   const worker = new Worker(chrome.runtime.getURL("markdown-worker.js"), { type: "module" });
   return new Promise((resolve, reject) => {

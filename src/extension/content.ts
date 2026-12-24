@@ -1,12 +1,16 @@
+import { SITE_PREFS } from "./site-preferences.js";
+import { QuickTranslation } from "./page/QuickTranslation.js";
 import type {
-  ExtensionRequest,
+  ExtensionRequest, TermDraft,
   PageCommand,
   PageProgress,
   PageState,
   Result,
-  Translation,
 } from "../shared/protocol.js";
-import { PageTranslator, type TranslationTransport } from "./page/PageTranslator.js";
+import { pageFeed } from "./page-feed.js";
+import { frameBounds } from "./page/ReadingRoots.js";
+import { pageTransport } from "./page-transport.js";
+import { PageTranslator } from "./page/PageTranslator.js";
 import { TimingLog } from "../shared/diagnostics.js";
 import { isDisplayMode, isTargetLanguage } from "../shared/languages.js";
 import { DISPLAY_STORAGE_KEY, readDisplayMode } from "./display-settings.js";
@@ -20,14 +24,6 @@ import {
 } from "./translation-style.js";
 
 const contentGlobal = globalThis as typeof globalThis & { __folioInstalled?: boolean };
-
-function isDocumentAnchor(): boolean {
-  if (!location.hash || /^#(?:!|\/)/u.test(location.hash)) return false;
-  try {
-    const name = decodeURIComponent(location.hash.slice(1));
-    return !!document.getElementById(name) || Array.from(document.getElementsByName(name)).some(element => element.tagName === "A");
-  } catch { return false; }
-}
 
 if (!contentGlobal.__folioInstalled) {
   contentGlobal.__folioInstalled = true;
@@ -63,6 +59,11 @@ if (!contentGlobal.__folioInstalled) {
 
   let appearance = DEFAULT_TRANSLATION_STYLE;
   let floating: FloatingControls | undefined;
+  const openSettings = async (term?: TermDraft) => {
+    const result = await sendRuntime({ type: "page.openSettings",term });
+    if (!result.ok) throw new Error("Could not open settings");
+  };
+  const quick = new QuickTranslation(document, open => floating?.setQuickOpen(open), openSettings);
   let floatingEnabledRevision = 0;
   let floatingPositionRevision = 0;
   let appearanceRevision = 0;
@@ -78,7 +79,7 @@ if (!contentGlobal.__folioInstalled) {
       }
     }
     const css = translationStyleCss(appearance);
-    if (appearanceStyle.textContent !== css) appearanceStyle.textContent = css;
+    translator.setAppearance(css, appearanceStyle);
   };
   const loadAppearance = async () => {
     if (!runtimeAvailable()) return;
@@ -97,6 +98,7 @@ if (!contentGlobal.__folioInstalled) {
   const onAppearanceChanged = (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
     if (!runtimeAvailable()) return;
     if (areaName !== "local") return;
+    if (Object.hasOwn(changes, SITE_PREFS)) quick.configure(changes[SITE_PREFS].newValue);
     if (Object.hasOwn(changes, STYLE_STORAGE_KEY)) {
       appearanceRevision += 1;
       appearance = normalizeTranslationStyle(changes[STYLE_STORAGE_KEY]?.newValue);
@@ -117,75 +119,45 @@ if (!contentGlobal.__folioInstalled) {
       floating?.setPosition(floatingPosition(changes[FLOATING_POSITION_KEY]?.newValue));
     }
   };
-  // Some SPAs replace their head as well as their body. Checking connectivity
-  // keeps this observer constant-time; ordinary content changes do no work.
+  // The style is a direct child of <head>. Ignore unrelated DOM churn.
   const appearanceObserver = new MutationObserver(() => {
-    if (runtimeAvailable() && !appearanceStyle?.isConnected) applyAppearance();
+    if (runtimeAvailable() && !appearanceStyle?.isConnected) {
+      applyAppearance();
+      observeStyleMount();
+    }
   });
+  function observeStyleMount() {
+    appearanceObserver.disconnect();
+    appearanceObserver.observe(document.documentElement, { childList:true });
+    if (document.head) appearanceObserver.observe(document.head, { childList:true });
+  }
 
-  let batchSequence = 0;
   let continuing = false;
   let explicitlyStopped = false;
   let observedUrl = location.href;
   let navigationId = 0;
-  let click: { jobId: string; at: number; before: Map<Element, string | null> } | undefined;
+  let click: { jobId: string; at: number } | undefined;
   const timings = new TimingLog("page");
-  const markFirstVisible = () => {
-    if (!click || !runtimeAvailable()) return;
-    const visible = Array.from(document.querySelectorAll<HTMLElement>('[data-folio="translation"]')).some((node) => {
-      const bounds = node.getBoundingClientRect();
-      return Boolean(node.textContent?.trim()) && click!.before.get(node) !== node.textContent &&
-        bounds.width > 0 && bounds.height > 0 && bounds.top < innerHeight && bounds.bottom > 0;
-    });
-    if (!visible) return;
+  // A single inserted node is sufficient. Do not monitor the whole page
+  // or scan earlier translations on every live token or unrelated mutation.
+  const markFirstVisible = (node: HTMLElement, jobId?: string) => {
+    if (!click || jobId !== click.jobId || !node.textContent?.trim() || !runtimeAvailable()) return;
+    const box = node.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    const bounds = node.ownerDocument === document ? box : frameBounds(node,box);
+    if (!bounds || bounds.top >= innerHeight || bounds.bottom <= 0) return;
     const elapsed = Date.now() - click.at;
     timings.mark("ui.firstVisible", { jobId: click.jobId }, { clickToVisibleMs: elapsed, clockValid: elapsed >= 0 });
     click = undefined;
   };
-  const progressListeners = new Map<string, {
-    jobId: string;
-    update?: (translations: Translation[]) => void;
-  }>();
-  const transport: TranslationTransport = {
-    async translate(jobId, settingsRevision, blocks, options) {
-      if (options?.signal?.aborted) {
-        return { ok: false, error: { code: "CANCELLED", message: "翻译已停止。" } };
-      }
-      const batchId = `batch-${++batchSequence}`;
-      const identity = { jobId, batchId };
-      timings.mark("batch.send", identity, { blocks: blocks.length });
-      progressListeners.set(batchId, { jobId, update: options?.onProgress });
-      const cancel = () => {
-        timings.mark("batch.cancel", identity);
-        progressListeners.delete(batchId);
-        void sendRuntime({
-          type: "translate.cancelBatch", jobId, batchId,
-        });
-      };
-      options?.signal?.addEventListener("abort", cancel, { once: true });
-      try {
-        return await sendRuntime<Translation[]>({
-          type: "translate.batch", jobId, batchId, settingsRevision, blocks, priority: options?.priority,
-          anchorFragment: isDocumentAnchor(),
-        });
-      } finally {
-        timings.mark("batch.reply", identity);
-        options?.signal?.removeEventListener("abort", cancel);
-        progressListeners.delete(batchId);
-      }
-    },
-    async cancel(jobId) {
-      await sendRuntime({ type: "translate.cancel", jobId });
-    },
-  };
-
-  const translator = new PageTranslator(document, transport, { onStateChange: (state) => floating?.update(state) });
+  const stream = pageTransport(sendRuntime, timings);
+  const feed = pageFeed((): PageState => translator.getState());
+  const translator = new PageTranslator(document, stream.transport, { onOutput: markFirstVisible, onStateChange(state) {
+    floating?.update(state);
+    feed.update(state);
+  } });
   floating = new FloatingControls(document, {
-    iconUrl: chrome.runtime.getURL("icons/icon-32.png"),
-    openSettings: async () => {
-      const result = await sendRuntime({ type: "page.openSettings" });
-      if (!result.ok) throw new Error("Could not open settings");
-    },
+    openSettings,
     action: async (action) => {
       const result = await sendRuntime<PageState>({ type: "page.control", action, clickedAtEpochMs: Date.now() });
       // The translator publishes live state; a delayed command acknowledgement
@@ -226,12 +198,12 @@ if (!contentGlobal.__folioInstalled) {
       }
     } catch (error) { handleRuntimeError(error); }
   };
-  const visibleObserver = new MutationObserver(markFirstVisible);
 
   const checkNavigation = () => {
     if (!runtimeAvailable()) return;
     const url = location.href;
     if (url === observedUrl) return;
+    quick.reset();
     observedUrl = url;
     if (!continuing) return;
     // End the old DOM lifetime before asking the background for a new identity.
@@ -244,12 +216,12 @@ if (!contentGlobal.__folioInstalled) {
   // URL-only poll covers it without requesting webNavigation or reading text.
   let navigationPoll: number | undefined;
   const onPageHide = () => {
+    quick.dispose();
     if (!runtimeAvailable()) return;
     continuing = false;
     click = undefined;
     if (!["idle", "stopped"].includes(translator.getState().status)) translator.handle("stop");
     window.clearInterval(navigationPoll);
-    visibleObserver.disconnect();
     appearanceObserver.disconnect();
   };
   const onPageShow = (event: PageTransitionEvent) => {
@@ -258,9 +230,9 @@ if (!contentGlobal.__folioInstalled) {
     observedUrl = location.href;
     window.clearInterval(navigationPoll);
     navigationPoll = window.setInterval(checkNavigation, 250);
-    visibleObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    appearanceObserver.observe(document.documentElement, { childList: true, subtree: true });
+    observeStyleMount();
     applyAppearance();
+    quick.load();
     void loadAppearance();
     void loadDisplayMode();
     void loadFloatingSettings();
@@ -282,18 +254,14 @@ if (!contentGlobal.__folioInstalled) {
     }
     const progress = message as Partial<PageProgress>;
     if (progress.type === "translate.progress" && progress.batchId) {
-      const listener = progressListeners.get(progress.batchId);
-      if (listener && listener.jobId === progress.jobId && Array.isArray(progress.translations)) {
-        listener.update?.(progress.translations);
-        markFirstVisible();
-      }
+      stream.deliver(progress);
       sendResponse({});
       return false;
     }
     const command = message as Partial<PageCommand> & { url?: string };
     if (command.type !== "page.command" || !command.action) return false;
 
-    if (["start", "retry", "retranslate"].includes(command.action)) {
+    if (["start", "retry", "retranslate", "polish"].includes(command.action)) {
       if (!command.jobId || !command.settingsRevision) {
         sendResponse({ ok: false, error: { code: "INVALID_REQUEST", message: "后台没有提供有效的翻译任务。" } });
         return false;
@@ -305,18 +273,21 @@ if (!contentGlobal.__folioInstalled) {
       continuing = true;
       explicitlyStopped = false;
       observedUrl = location.href;
+      translator.setSelector(command.selector);
+      translator.setSchedule(command);
       if (isTargetLanguage(command.targetLanguage)) translator.setTargetLanguage(command.targetLanguage);
       if (!hasLocalDisplayMode && isDisplayMode(command.displayMode)) {
         translator.setDisplayMode(command.displayMode);
       }
       click = command.jobId && command.clickedAtEpochMs ? {
         jobId: command.jobId, at: command.clickedAtEpochMs,
-        before: new Map(Array.from(document.querySelectorAll('[data-folio="translation"]'), (node) => [node, node.textContent])),
       } : undefined;
-      if (click) timings.mark("ui.commandReceived", { jobId: click.jobId }, {
-        clickToCommandMs: Date.now() - click.at,
-        clockValid: Date.now() >= click.at,
-      });
+      if (click) {
+        timings.mark("ui.commandReceived", { jobId: click.jobId }, {
+          clickToCommandMs: Date.now() - click.at,
+          clockValid: Date.now() >= click.at,
+        });
+      }
     } else if (command.action === "stop" || command.action === "restore") {
       continuing = false;
       explicitlyStopped = true;
@@ -345,9 +316,10 @@ if (!contentGlobal.__folioInstalled) {
     removeEventListener("hashchange", checkNavigation);
     removeEventListener("pagehide", onPageHide);
     removeEventListener("pageshow", onPageShow);
-    visibleObserver.disconnect();
     appearanceObserver.disconnect();
-    progressListeners.clear();
+    stream.close();
+    feed.close();
+    quick.dispose();
     translator.dispose();
     floating?.dispose();
     // Listener removal can itself throw once Chrome has invalidated the APIs.
@@ -361,13 +333,14 @@ if (!contentGlobal.__folioInstalled) {
     addEventListener("pagehide", onPageHide);
     addEventListener("pageshow", onPageShow);
     navigationPoll = window.setInterval(checkNavigation, 250);
-    visibleObserver.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-    appearanceObserver.observe(document.documentElement, { childList: true, subtree: true });
+    observeStyleMount();
     try {
       chrome.runtime.onMessage.addListener(onMessage);
+      feed.listen();
       chrome.storage.onChanged.addListener(onAppearanceChanged);
     } catch (error) { handleRuntimeError(error); }
     applyAppearance();
+    quick.load();
     void loadAppearance();
     void loadDisplayMode();
     void loadFloatingSettings();

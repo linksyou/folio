@@ -1,14 +1,18 @@
-import { createHash } from "node:crypto";
+import { contextFor, type TranslationContext } from "../shared/translation-context.js";
+import { textDigest } from "../shared/text-digest.js";
+import { ensureSuccess, providerFailure, StreamFallback } from "./provider-http.js";
 import { AppError } from "../shared/errors.js";
 import type { Model, TextBlock, Translation, TranslationKind } from "../shared/protocol.js";
 import { reasoningMetadataForModel, resolveReasoningEffort } from "../shared/reasoning.js";
-import { normalizeBaseUrl, type Settings } from "./settings.js";
+import { normalizeBaseUrl, type Settings } from "./connection-settings.js";
 import { record } from "../shared/validation.js";
-import { checkTranslation, instructions } from "./translation-quality.js";
-import { TranslationPreviewParser } from "./stream-translations.js";
+import { dedicatedModel, loopbackEndpoint } from "../shared/capacity.js";
+import { readJson, responseEvents } from "./response-stream.js";
+import { TranslationExchange } from "./translation-exchange.js";
+export { responseEvents } from "./response-stream.js";
+export { parseTranslations } from "./translation-exchange.js";
 
 const API_ROOT = "https://api.openai.com/v1";
-const MAX_RESPONSE_BYTES = 1_048_576;
 const MODEL_CACHE_MS = 60_000;
 export type ProviderObserver = (stage: string, values?: Record<string, number | boolean>) => void;
 
@@ -39,93 +43,6 @@ export interface TokenSource {
   accessToken(signal?: AbortSignal): Promise<string>;
 }
 
-/** Reject the entire batch if a model drops or duplicates a paragraph. */
-export function parseTranslations(text: string, blocks: TextBlock[]): Translation[] {
-  let value: unknown;
-  try {
-    value = JSON.parse(text.trim().replace(/^```(?:json)?\s*\n([\s\S]*?)\n```$/i, "$1"));
-  } catch {
-    throw new AppError("INVALID_RESPONSE", "模型没有返回可识别的译文格式，请重试这些段落。");
-  }
-  if (!Array.isArray(value) || value.length !== blocks.length ||
-      !value.every((item) => record(item) && typeof item.id === "string" &&
-        typeof item.text === "string" && item.text.trim().length > 0 && item.text.length < 50_000)) {
-    throw new AppError("INVALID_RESPONSE", "模型返回的段落不完整，请重试这些段落。");
-  }
-  const byId = new Map(value.map((item) => [item.id, item.text]));
-  if (byId.size !== blocks.length || blocks.some((block) => !byId.has(block.id))) {
-    throw new AppError("INVALID_RESPONSE", "模型返回的段落编号不匹配，请重试这些段落。");
-  }
-  return blocks.map((block) => ({ id: block.id, text: byId.get(block.id)! }));
-}
-
-async function* responseChunks(response: Response): AsyncGenerator<string> {
-  if (!response.body) throw new AppError("INVALID_RESPONSE", "模型服务返回了空响应。");
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  try {
-    while (true) {
-      const chunk = await reader.read();
-      if (chunk.done) break;
-      bytes += chunk.value.byteLength;
-      if (bytes > MAX_RESPONSE_BYTES) throw new AppError("INVALID_RESPONSE", "模型响应过大，已停止读取。");
-      yield decoder.decode(chunk.value, { stream: true });
-    }
-    yield decoder.decode();
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  let text = "";
-  for await (const chunk of responseChunks(response)) text += chunk;
-  try { return JSON.parse(text); }
-  catch { throw new AppError("INVALID_RESPONSE", "模型服务没有返回有效的 JSON。"); }
-}
-
-/** SSE frames may span arbitrary network chunks, including between CR and LF. */
-export async function* responseEvents(response: Response): AsyncGenerator<Record<string, unknown>> {
-  let buffer = "";
-  for await (const chunk of responseChunks(response)) {
-    buffer += chunk;
-    let separator: RegExpExecArray | null;
-    while ((separator = /\r?\n\r?\n/.exec(buffer))) {
-      const frame = buffer.slice(0, separator.index);
-      buffer = buffer.slice(separator.index + separator[0].length);
-      const data = frame.split(/\r?\n/).filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).replace(/^ /, "")).join("\n");
-      if (!data || data === "[DONE]") continue;
-      let event: unknown;
-      try { event = JSON.parse(data); }
-      catch { throw new AppError("INVALID_RESPONSE", "模型返回了损坏的流式响应。"); }
-      if (!record(event)) throw new AppError("INVALID_RESPONSE", "模型返回了无效事件。");
-      yield event;
-    }
-  }
-}
-
-function providerFailure(status: number, code?: string): AppError {
-  if (status === 429 || code === "subscription_sharing_usage_limit_exceeded") {
-    return new AppError("LIMIT_REACHED", "达到用量或请求频率限制。请查看用量，稍后继续。");
-  }
-  if (status === 401) return new AppError("AUTH_REQUIRED", "认证未通过。请检查连接或重新登录。");
-  if (status === 403) return new AppError("ACCESS_DENIED", "当前账号、模型或服务权限不允许此次请求，请检查连接设置。");
-  if (status === 400) return new AppError("INVALID_CONFIG", "模型服务不支持当前请求，请检查模型和 API 协议。");
-  return new AppError("PROVIDER_ERROR", `模型服务暂时未能完成请求${status ? `（HTTP ${status}）` : ""}，请稍后重试。`);
-}
-
-async function ensureSuccess(response: Response): Promise<void> {
-  if (response.ok) return;
-  const body = await readJson(response).catch(() => null);
-  const code = record(body) && record(body.error) && typeof body.error.code === "string"
-    ? body.error.code : undefined;
-  // Provider error bodies can echo request data. Never forward them to the webpage.
-  throw providerFailure(response.status, code);
-}
-
 function completedText(response: unknown): string {
   if (!record(response) || !Array.isArray(response.output)) return "";
   return response.output.flatMap((item) => record(item) && Array.isArray(item.content) ? item.content : [])
@@ -137,22 +54,6 @@ function hasRefusal(response: unknown): boolean {
   if (!record(response) || !Array.isArray(response.output)) return false;
   return response.output.some((item) => record(item) && Array.isArray(item.content) &&
     item.content.some((part) => record(part) && (part.type === "refusal" || typeof part.refusal === "string")));
-}
-
-function validatePlainText(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed || text.length >= 50_000) {
-    throw new AppError("INVALID_RESPONSE", "模型没有返回完整可用的译文，请重试这一段。");
-  }
-  return trimmed;
-}
-
-function emitPlainProgress(block: TextBlock, text: string, onProgress: (translations: Translation[]) => void): void {
-  if (!text.trim()) return;
-  if (text.length >= 50_000) {
-    throw new AppError("INVALID_RESPONSE", "模型返回的译文过长，已停止读取。");
-  }
-  onProgress([{ id: block.id, text }]);
 }
 
 function customChoice(body: unknown): Record<string, unknown> | undefined {
@@ -172,20 +73,8 @@ function customJsonText(body: unknown): string {
   return choice.message.content;
 }
 
-async function streamParameterUnsupported(response: Response): Promise<boolean> {
-  if (![400, 415, 422].includes(response.status)) return false;
-  const body = await readJson(response).catch(() => null);
-  const error = record(body) && record(body.error) ? body.error : undefined;
-  if (!error) return false;
-  const message = typeof error.message === "string" ? error.message : "";
-  const code = typeof error.code === "string" ? error.code : "";
-  const identifiesStream = error.param === "stream" || /\bstream(?:ing)?\b/i.test(message);
-  return identifiesStream &&
-    (/(?:not supported|unsupported|unrecognized|unknown|not allowed)/i.test(message) ||
-      /^(?:unsupported|unrecognized|unknown)_(?:parameter|value)$/.test(code));
-}
-
 export class ModelProviders {
+  private readonly buffered = new StreamFallback();
   private readonly modelCache = new Map<string, { expiresAt: number; models: Model[] }>();
 
   constructor(
@@ -220,7 +109,7 @@ export class ModelProviders {
 
   private async fetchModels(signal: AbortSignal): Promise<Model[]> {
     const token = await this.auth.accessToken(signal);
-    const cacheKey = this.tokenPartition(token);
+    const cacheKey = await textDigest(token);
     const cached = this.modelCache.get(cacheKey);
     if (cached && cached.expiresAt > Date.now()) return cached.models.map((model) => ({ ...model }));
     const response = await this.fetcher(`${this.apiRoot}/models`, {
@@ -257,20 +146,45 @@ export class ModelProviders {
     onProgress?: (translations: Translation[]) => void,
     observe?: ProviderObserver,
     kind?: TranslationKind,
+    context?: TranslationContext,
   ): Promise<Translation[]> {
     const signal = AbortSignal.any([callerSignal, AbortSignal.timeout(180_000)]);
     try {
-      const text = settings.provider === "chatgpt"
-        ? await this.chatgpt(settings, blocks, signal, onProgress, observe, kind)
-        : await this.custom(settings, blocks, signal, onProgress, observe, kind);
-      signal.throwIfAborted();
-      const translations = blocks.length === 1 && onProgress
-        ? [{ id: blocks[0].id, text: validatePlainText(text) }]
-        : parseTranslations(text, blocks);
-      for (const item of translations) {
-        checkTranslation(blocks.find(block => block.id === item.id)!.text, item.text, settings.targetLanguage ?? "zh-CN");
+      const translate = async (items: TextBlock[], reference = context) => {
+        let repair: AppError | undefined;
+        for (;;) {
+          signal.throwIfAborted();
+          const exchange = new TranslationExchange(settings, items, kind, onProgress,
+            () => observeSafely(observe, "first.delta"), reference, repair);
+          try {
+            const result = settings.provider === "chatgpt"
+              ? await this.chatgpt(settings, exchange, signal, observe)
+              : await this.custom(settings, exchange, signal, observe);
+            signal.throwIfAborted();
+            return result;
+          } catch (error) {
+            // One alternative marker representation on an explicit loopback
+            // endpoint only. The retry shares cancellation and the deadline.
+            if (repair || !loopbackEndpoint(settings)) throw error;
+            repair = exchange.alternateMarkers(error);
+            if (!repair) throw error;
+          }
+        }
+      };
+      if (blocks.length === 1 || !dedicatedModel(settings)) return await translate(blocks);
+      // Prefetched captions and older clients may still group requests. Keep
+      // the group in one queue slot, preserving source ids and cancellation.
+      const result: Translation[] = [];
+      let reference = context;
+      for (const block of blocks) {
+        result.push(...await translate([block],reference));
+        if (kind === "subtitle" && reference?.genre === "dialogue") {
+          // Unlike a JSON batch, each MT request sees only one caption.
+          // Advance its reference alongside the original timing order.
+          reference = contextFor("dialogue", undefined, [...(reference.previous ?? []),block.text],reference.polish);
+        }
       }
-      return translations;
+      return result;
     } catch (error) {
       if (callerSignal.aborted) throw new AppError("CANCELLED", "翻译已停止。");
       if (signal.aborted) throw new AppError("TIMEOUT", "这批翻译等待超时，请重试。");
@@ -281,65 +195,46 @@ export class ModelProviders {
 
   private async chatgpt(
     settings: Settings,
-    blocks: TextBlock[],
+    exchange: TranslationExchange,
     signal: AbortSignal,
-    onProgress?: (translations: Translation[]) => void,
     observe?: ProviderObserver,
-    kind?: TranslationKind,
-  ): Promise<string> {
+  ): Promise<Translation[]> {
     const model = settings.chatgptModel;
     if (!model) throw new AppError("CONFIG_REQUIRED", "请先选择 ChatGPT 模型并测试连接。");
     observeSafely(observe, "auth.start");
     let token: string;
     try { token = await this.auth.accessToken(signal); }
     finally { observeSafely(observe, "auth.end"); }
-    const known = this.cachedModel(token, model) ?? { id: model, name: model, ...reasoningMetadataForModel(model) };
+    const known = this.cachedModel(await textDigest(token), model) ?? { id: model, name: model, ...reasoningMetadataForModel(model) };
     const effort = resolveReasoningEffort(settings.chatgptReasoningEffort, known);
-    const plain = blocks.length === 1 && !!onProgress;
-    const preview = onProgress && !plain ? new TranslationPreviewParser(blocks) : undefined;
     observeSafely(observe, "request.dispatch", { stream: true });
     const response = await this.fetcher(`${this.apiRoot}/responses`, {
       method: "POST", redirect: "error", signal,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({
-        model, instructions: instructions(settings, plain, blocks, kind),
-        input: [{ role: "user", content: plain ? blocks[0].text : JSON.stringify(blocks) }],
+        model, instructions: exchange.prompt,
+        input: [{ role: "user", content: exchange.input }],
         ...(effort ? { reasoning: { effort } } : {}),
         store: false, stream: true,
       }),
     });
     observeSafely(observe, "request.headers", { status: response.status });
     await ensureSuccess(response);
-    let text = "";
-    let firstDelta = true;
     for await (const event of responseEvents(response)) {
       signal.throwIfAborted();
       if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
-        if (event.delta && firstDelta) { observeSafely(observe, "first.delta"); firstDelta = false; }
-        text += event.delta;
-        if (plain) emitPlainProgress(blocks[0], text, onProgress!);
-        else {
-          const snapshot = preview?.append(event.delta);
-          if (snapshot) onProgress!(snapshot);
-        }
+        exchange.append(event.delta);
       }
       if (event.type === "response.completed") {
         terminalUsage(observe, event.response, true);
         if (hasRefusal(event.response)) {
           throw new AppError("INVALID_RESPONSE", "模型拒绝返回这一段的译文。");
         }
-        const completed = completedText(event.response) || text;
-        if (plain) {
-          const final = validatePlainText(completed);
-          if (final !== text) emitPlainProgress(blocks[0], final, onProgress!);
-          return final;
-        }
-        if (onProgress && completed !== text) onProgress(parseTranslations(completed, blocks));
-        return completed;
+        return exchange.finish(completedText(event.response) || undefined);
       }
       if (["response.failed", "response.incomplete", "error"].includes(String(event.type))) {
         terminalUsage(observe, event.response ?? event, false);
-        if (plain && event.type === "response.incomplete") {
+        if (exchange.plain && event.type === "response.incomplete") {
           throw new AppError("INCOMPLETE_RESPONSE", "模型输出被截断，请重试这一段。");
         }
         const detail = record(event.response) ? event.response : event;
@@ -352,17 +247,13 @@ export class ModelProviders {
 
   private async custom(
     settings: Settings,
-    blocks: TextBlock[],
+    exchange: TranslationExchange,
     signal: AbortSignal,
-    onProgress?: (translations: Translation[]) => void,
     observe?: ProviderObserver,
-    kind?: TranslationKind,
-  ): Promise<string> {
+  ): Promise<Translation[]> {
     if (!settings.customBaseUrl || !settings.customModel) {
       throw new AppError("CONFIG_REQUIRED", "请先填写自定义 API 地址与模型。");
     }
-    const plain = blocks.length === 1 && !!onProgress;
-    const preview = onProgress && !plain ? new TranslationPreviewParser(blocks) : undefined;
     const request = async (stream: boolean) => {
       signal.throwIfAborted();
       observeSafely(observe, "request.dispatch", { stream });
@@ -374,11 +265,13 @@ export class ModelProviders {
           ...(settings.apiKey ? { Authorization: `Bearer ${settings.apiKey}` } : {}),
         },
         body: JSON.stringify({
-          model: settings.customModel, stream,
+          model: settings.customModel,
+          // A server can reject the field itself, even when set to false.
+          stream: !stream && exchange.progress ? undefined : stream,
           ...(settings.customReasoningEffort && settings.customReasoningEffort !== "auto"
             ? { reasoning_effort: settings.customReasoningEffort } : {}),
-          messages: [{ role: "system", content: instructions(settings, plain, blocks, kind) },
-            { role: "user", content: plain ? blocks[0].text : JSON.stringify(blocks) }],
+          messages: exchange.dedicated ? [{ role: "user", content: exchange.input }]
+            : [{ role: "system", content: exchange.prompt }, { role: "user", content: exchange.input }],
         }),
       });
       observeSafely(observe, "request.headers", { status: response.status });
@@ -388,26 +281,23 @@ export class ModelProviders {
       const body = await readJson(response);
       signal.throwIfAborted();
       terminalUsage(observe, body, customChoice(body)?.finish_reason === "stop");
-      const text = customJsonText(body);
-      if (plain) emitPlainProgress(blocks[0], validatePlainText(text), onProgress!);
-      else if (onProgress) onProgress(parseTranslations(text, blocks));
-      return text;
+      return exchange.finish(customJsonText(body));
     };
 
-    let response = await request(!!onProgress);
-    if (!response.ok) {
-      if (!onProgress) await ensureSuccess(response);
-      if (!(await streamParameterUnsupported(response))) throw providerFailure(response.status);
-      response = await request(false);
-      await ensureSuccess(response);
-      return jsonResult(response);
+    const stream = !!exchange.progress && !this.buffered.matches(settings);
+    const response = await request(stream);
+    if (await ensureSuccess(response, stream) === "retry-buffered") {
+      signal.throwIfAborted();
+      const retry = await request(false);
+      await ensureSuccess(retry);
+      const result = await jsonResult(retry);
+      if (!signal.aborted) this.buffered.remember(settings);
+      return result;
     }
-    if (!onProgress || response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
+    if (!stream || response.headers.get("content-type")?.toLowerCase().includes("application/json")) {
       return jsonResult(response);
     }
 
-    let text = "";
-    let firstDelta = true;
     for await (const event of responseEvents(response)) {
       signal.throwIfAborted();
       if (record(event.error)) {
@@ -420,13 +310,7 @@ export class ModelProviders {
         throw new AppError("INVALID_RESPONSE", "模型拒绝返回这一段的译文。");
       }
       if (record(choice.delta) && typeof choice.delta.content === "string") {
-        if (choice.delta.content && firstDelta) { observeSafely(observe, "first.delta"); firstDelta = false; }
-        text += choice.delta.content;
-        if (plain) emitPlainProgress(blocks[0], text, onProgress!);
-        else {
-          const snapshot = preview?.append(choice.delta.content);
-          if (snapshot) onProgress!(snapshot);
-        }
+        exchange.append(choice.delta.content);
       }
       if (choice.finish_reason !== null && choice.finish_reason !== undefined) {
         terminalUsage(observe, event, choice.finish_reason === "stop");
@@ -436,18 +320,14 @@ export class ModelProviders {
         // A valid terminal chunk is sufficient. Do not wait for the server to
         // close an SSE connection after finish_reason or [DONE]. Returning from
         // for-await closes the generators and cancels the response body reader.
-        return plain ? validatePlainText(text) : text;
+        return exchange.finish();
       }
     }
     throw new AppError("INCOMPLETE_RESPONSE", "连接在翻译完成前中断，请重试这一段。");
   }
 
-  private tokenPartition(token: string): string {
-    return createHash("sha256").update(token).digest("base64url");
-  }
-
-  private cachedModel(token: string, modelId: string): Model | undefined {
-    const cached = this.modelCache.get(this.tokenPartition(token));
+  private cachedModel(cacheKey: string, modelId: string): Model | undefined {
+    const cached = this.modelCache.get(cacheKey);
     if (!cached || cached.expiresAt <= Date.now()) return undefined;
     return cached.models.find((model) => model.id === modelId);
   }

@@ -6,251 +6,376 @@
     <title>Folio 设置</title>
     <link rel="icon" type="image/png" sizes="32x32" href="./icons/icon-32.png" />
     <link rel="stylesheet" href="./ui.css" />
+    <link rel="stylesheet" href="./options.css" />
   </head>
   <body class="options-page">
     <a class="skip-link" href="#settings-main">跳到设置内容</a>
     <div class="settings-layout">
-      <aside class="settings-sidebar" aria-label="设置导航">
-        <a class="sidebar-brand" href="#settings-main" aria-label="Folio 设置首页">
-          <img class="brand-icon" src="./icons/icon-128.png" width="44" height="44" alt="" />
-          <span>Folio</span>
+      <header class="settings-top">
+        <a class="brand-title" href="#connection-settings" aria-label="Folio 设置首页">
+          <span class="folio-mark" aria-hidden="true"></span><span class="sr-only">Folio</span>
         </a>
         <nav class="settings-nav" aria-label="设置分类">
-          <a href="#connection-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-6 6v4m-6-9V8" /></svg><span>模型连接</span></a>
-          <a href="#reading-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h12M9 3v3m3 0c0 5-3 9-9 11m2-8c1 3 3 5 6 6m1 6 5-12 5 12m-8-4h6"/></svg><span>语言与术语</span></a>
-          <a href="#appearance-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 19 6-14h2l6 14M6 14h10m2-8 3 3-3 3" /></svg><span>阅读与显示</span></a>
-          <a href="#floating-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3" /><path d="M3 9h18" /><rect x="13" y="12" width="5" height="5" rx="1.5" /></svg><span>悬浮工具</span></a>
-          <a href="#cache-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v13H4zM3 3h18v4H3zm6 8h6" /></svg><span>翻译缓存</span></a>
+          <a href="#connection-settings" data-title="翻译模型"><span>模型</span></a>
+          <a href="#appearance-settings" data-title="阅读"><span>阅读</span></a>
+          <a href="#reading-settings" data-title="术语表"><span>术语</span></a>
+          <a href="#caption-settings" data-title="字幕"><span>字幕</span></a>
+          <a href="#cache-settings" data-title="网站与数据"><span>网站</span></a>
         </nav>
-        <div class="sidebar-note"><span class="privacy-dot" aria-hidden="true"></span><span>设置保存在本机</span></div>
-      </aside>
-    <main id="settings-main" class="settings-shell" tabindex="-1">
-      <header class="settings-header">
-        <div>
-          <h1>设置</h1>
-        </div>
-        <span id="host-state" class="connection-pill pending" role="status">正在连接</span>
+        <button id="connection-switch" type="button" class="text-button" aria-label="切换模型连接" title="切换模型连接" aria-haspopup="dialog">
+          <span id="host-state" class="connection-pill pending" role="status">正在连接</span><span class="switch-label">切换连接</span>
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+        </button>
       </header>
-      <p id="host-error" class="error" role="alert" hidden></p>
-      <div id="host-help" class="notice host-help" hidden>
-        <span>请按项目 README 安装本地辅助程序，再重新检测。</span>
-        <button id="retry-host" type="button">重新检测</button>
-      </div>
-      <p id="notice" class="notice" role="status" hidden></p>
-
-      <fieldset id="host-controls" class="host-controls" disabled>
-        <section id="connection-settings" class="settings-card connection-card" aria-labelledby="provider-title">
-          <div class="section-heading">
-            <div>
-              <h2 id="provider-title">翻译服务</h2>
+      <main id="settings-main" tabindex="-1">
+        <div class="settings-header">
+          <h1 id="settings-heading" tabindex="-1">翻译模型</h1>
+          <button id="translation-style-reset" class="text-button" hidden>恢复默认</button>
+          <button id="caption-reset" class="text-button" hidden>恢复默认</button>
+        </div>
+        <p id="host-error" class="error" role="alert" hidden></p>
+        <div id="host-help" class="host-help" hidden>
+          <section class="connection-choice settings-card">
+            <div class="choice-title">
+              <svg viewBox="0 0 40 40" aria-hidden="true">
+                <path d="M5 11q0-4 4-4h22q4 0 4 4v15a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3ZM13 34h14M20 29v5"/>
+                <path d="M14 19h12m-5-5 5 5-5 5"/>
+              </svg>
+              <div><h2>辅助程序</h2><p>ChatGPT 或自定义 API</p></div>
             </div>
-            <span class="section-caption">译文由所选模型生成</span>
-          </div>
-          <fieldset class="provider-tabs">
-            <legend class="sr-only">模型连接</legend>
-            <label>
-              <input type="radio" name="provider" value="chatgpt" checked />
-              <span>
+            <div class="button-row">
+              <button id="retry-host" type="button">重新检测</button>
+              <button id="host-guide" type="button" class="text-button" aria-haspopup="dialog">安装方法</button>
+            </div>
+          </section>
+          <section class="connection-choice settings-card">
+            <div class="choice-title">
+              <svg viewBox="0 0 40 40" aria-hidden="true">
+                <rect x="8" y="8" width="24" height="24" rx="6"/><rect x="15" y="15" width="10" height="10" rx="2"/>
+                <path d="M16 4v4m8-4v4M16 32v4m8-4v4M4 16h4m-4 8h4m24-8h4m-4 8h4"/>
+              </svg>
+              <div><h2>本机直连</h2><p>电脑上的免密模型</p></div>
+            </div>
+            <button id="local-start" type="button" aria-haspopup="dialog">连接模型</button>
+          </section>
+        </div>
+        <p id="notice" class="notice" role="status" hidden></p>
+        <fieldset id="host-controls" class="host-controls" disabled>
+        <div id="connection-settings" class="connection-grid">
+          <div class="settings-card model-sheet">
+          <section class="connection-card" aria-labelledby="provider-title">
+            <h2 class="sr-only" id="provider-title">翻译服务</h2>
+            <fieldset class="provider-tabs">
+              <legend class="sr-only">模型连接</legend>
+              <label>
+                <input type="radio" name="provider" value="chatgpt" checked />
                 <strong>ChatGPT</strong>
-                <small>使用你的账号与计划</small>
-              </span>
-            </label>
-            <label>
-              <input type="radio" name="provider" value="custom" />
-              <span>
+              </label>
+              <label>
+                <input type="radio" name="provider" value="custom" />
                 <strong>自定义 API</strong>
-                <small>OpenAI 兼容接口</small>
-              </span>
-            </label>
-          </fieldset>
-        </section>
+              </label>
+            </fieldset>
+          </section>
 
-        <section id="chatgpt-section" class="settings-card" aria-labelledby="chatgpt-title">
-          <div class="section-heading">
-            <div>
-              <h2 id="chatgpt-title">账号与模型</h2>
-            </div>
-            <span id="plan-badge" class="badge" hidden>使用 ChatGPT 计划</span>
-          </div>
-          <div class="account-card">
-            <div class="account-copy">
-              <span class="account-dot" aria-hidden="true"></span>
+          <section id="chatgpt-section" class="provider-form" aria-labelledby="chatgpt-title">
+            <div class="section-heading sr-only">
               <div>
-                <strong id="auth-summary">正在读取账号…</strong>
-                <span class="muted">登录信息只保存在本机</span>
+                <h2 id="chatgpt-title">ChatGPT 账号</h2>
+              </div>
+              <span id="plan-badge" class="badge" hidden>使用 ChatGPT 计划</span>
+            </div>
+            <div class="account-card">
+              <div class="account-copy">
+                <span class="account-dot" aria-hidden="true"></span>
+                <div>
+                  <strong id="auth-summary">正在读取账号…</strong>
+                </div>
+              </div>
+              <select id="profile" aria-label="ChatGPT 账号">
+                <option value="">等待连接</option>
+              </select>
+            </div>
+            <div class="button-row account-actions">
+              <button id="login" class="primary" type="button">登录 ChatGPT</button>
+              <button id="login-new" type="button">登录其他账号</button>
+              <button id="cancel-login" type="button" hidden>取消登录</button>
+              <button id="logout" class="quiet" type="button">退出</button>
+              <a id="usage-link" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" hidden>管理用量</a>
+            </div>
+            <div class="model-grid">
+              <label class="field prominent-field">
+                <span>翻译模型</span>
+                <select id="chatgpt-model">
+                  <option value="">等待登录</option>
+                </select>
+              </label>
+              <label class="field prominent-field">
+                <span>思考强度</span>
+                <select id="chatgpt-reasoning">
+                  <option value="auto">自动 · 速度优先</option>
+                </select>
+              </label>
+            </div>
+            <div class="model-meta">
+              <p id="model-status" class="muted sr-only" role="status"></p>
+              <button id="refresh-models" class="text-button" type="button">刷新模型</button>
+            </div>
+          </section>
+
+          <section id="custom-section" class="provider-form" aria-labelledby="custom-title" hidden>
+            <h2 id="custom-title" class="sr-only">API 与模型</h2>
+            <label class="field">
+              <span>API 地址</span>
+              <input id="custom-base-url" type="url" aria-describedby="custom-endpoint" autocomplete="url" placeholder="https://example.com/v1" />
+            </label>
+            <p class="endpoint-preview muted sr-only">请求地址 <code id="custom-endpoint">请先填写基础地址</code></p>
+            <label class="field" id="key-field">
+              <span>API Key</span>
+              <input id="api-key" type="password" autocomplete="off" placeholder="输入新 Key" />
+            </label>
+            <div class="key-row">
+              <span id="key-summary" class="sr-only" role="status"></span>
+              <button id="clear-key" class="text-button danger-text" type="button">清除密钥</button>
+            </div>
+            <div class="model-grid">
+              <label class="field prominent-field">
+                <span>模型 ID</span>
+                <input id="custom-model" type="text" autocomplete="off" placeholder="模型名称" />
+              </label>
+              <label class="field prominent-field">
+                <span>思考强度</span>
+                <select id="custom-reasoning" aria-label="思考强度"><option value="auto">自动</option></select>
+              </label>
+            </div>
+            <p class="sr-only">选「自动」时不指定推理强度。手动设置前，请确认接口与模型支持。</p>
+          </section>
+        </div>
+          <div class="settings-card tuning">
+            <label class="field"><span>翻译为</span><select id="target-language" aria-label="翻译为"></select></label>
+            <label id="throughput" class="field" hidden>
+              <span>并行请求</span>
+              <select id="parallelism">
+                <option value="0">自动</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+              </select>
+            </label>
+            <div class="connection-test">
+              <button aria-describedby="test-hint" id="test" type="button" aria-live="polite">测试连接</button>
+              <div class="test-details">
+                <span id="test-result" role="status" hidden></span>
+                <span class="muted" id="test-hint">会使用模型额度</span>
               </div>
             </div>
-            <select id="profile" aria-label="ChatGPT 账号">
-              <option value="">等待连接</option>
-            </select>
           </div>
-          <div class="button-row account-actions">
-            <button id="login" class="primary" type="button">使用 ChatGPT 登录</button>
-            <button id="login-new" type="button">登录其他账号</button>
-            <button id="cancel-login" type="button" hidden>取消登录</button>
-            <button id="logout" class="quiet" type="button">退出</button>
-            <a id="usage-link" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" hidden>管理用量</a>
+        </div>
+        <section id="reading-settings" class="settings-card terms-sheet" aria-label="术语表" hidden>
+          <div class="term-tools">
+            <span id="term-count" class="muted"></span>
+            <button id="term-raw-toggle" type="button" class="quiet" aria-controls="term-raw" aria-expanded="false">批量编辑</button>
+            <button id="term-import" type="button" class="quiet">导入</button>
+            <input id="term-file" data-transient type="file" accept=".txt,.tsv,text/plain,text/tab-separated-values" hidden>
+            <button id="term-export" type="button" class="quiet">导出</button>
           </div>
-          <div class="model-grid">
-            <label class="field prominent-field">
-              <span>翻译模型</span>
-              <select id="chatgpt-model">
-                <option value="">等待登录</option>
-              </select>
-            </label>
-            <label class="field prominent-field">
-              <span>思考强度</span>
-              <select id="chatgpt-reasoning">
-                <option value="auto">自动 · 速度优先</option>
-              </select>
-            </label>
+          <div id="term-table">
+            <input id="term-find" data-transient type="search" placeholder="查找术语" autocomplete="off" aria-label="查找术语" spellcheck="false" hidden>
+            <div class="term-labels"><span>原词</span><span>译法</span></div>
+            <div id="term-rows"></div>
+            <p id="term-empty" class="muted" hidden>没有匹配的术语</p>
+            <button id="term-add" class="text-button" type="button">＋ 添加术语</button>
           </div>
-          <div class="model-meta">
-            <p id="model-status" class="muted" role="status">登录后读取可用模型。</p>
-            <button id="refresh-models" class="text-button" type="button">刷新模型</button>
-          </div>
-        </section>
-
-        <section id="custom-section" class="settings-card" aria-labelledby="custom-title" hidden>
-          <div class="section-heading">
-            <div>
-              <h2 id="custom-title">API 与模型</h2>
-            </div>
-            <span class="badge neutral">凭证保存在本机</span>
-          </div>
-          <label class="field">
-            <span>API 基础地址</span>
-            <input id="custom-base-url" type="url" autocomplete="url" placeholder="https://example.com/v1" />
+          <label id="term-raw" class="field" hidden>
+            <span id="glossary-help" class="muted">每行一组，原词 = 译法</span>
+            <textarea rows="7" id="glossary" spellcheck="false" maxlength="4000" aria-describedby="glossary-help glossary-error" placeholder="pull request = 拉取请求&#10;cache hit = 缓存命中"></textarea>
           </label>
-          <p class="endpoint-preview muted">请求地址 <code id="custom-endpoint">请先填写基础地址</code></p>
-          <label class="field">
-            <span>API Key</span>
-            <input id="api-key" type="password" autocomplete="off" placeholder="输入新 Key" />
-          </label>
-          <div class="key-row">
-            <span id="key-summary" class="muted"></span>
-            <button id="clear-key" class="text-button danger-text" type="button">清除已保存 Key</button>
-          </div>
-          <div class="model-grid">
-            <label class="field prominent-field">
-              <span>模型 ID</span>
-              <input id="custom-model" type="text" autocomplete="off" placeholder="例如 gpt-5-mini" />
-            </label>
-            <label class="field prominent-field">
-              <span>思考强度</span>
-              <select id="custom-reasoning">
-                <option value="auto">自动 · 速度优先</option>
-                <option value="none">无</option>
-                <option value="minimal">极低</option>
-                <option value="low">低</option>
-                <option value="medium">中</option>
-                <option value="high">高</option>
-                <option value="xhigh">极高</option>
-                <option value="max">最大</option>
-                <option value="ultra">超高</option>
-              </select>
-            </label>
-          </div>
-          <p class="muted compatibility-note">选「自动」时不指定推理强度。手动设置前，请确认接口与模型支持。</p>
-        </section>
-
-        <section id="reading-settings" class="settings-card" aria-labelledby="reading-title">
-          <div class="section-heading">
-            <h2 id="reading-title">语言与术语</h2>
-            <select id="target-language" aria-label="翻译为"></select>
-          </div>
-          <label class="field">
-            <span>常用术语 <span class="muted">（可选）</span></span>
-            <textarea rows="3" id="glossary" spellcheck="false" maxlength="4000" aria-describedby="glossary-help glossary-error" placeholder="pull request = 拉取请求&#10;cache hit = 缓存命中"></textarea>
-          </label>
-          <p id="glossary-help" class="muted">每行一组「原词 = 译法」，最多 100 组。区分大小写，只把匹配到的术语发给模型。</p>
           <p id="glossary-error" role="alert" class="problem" hidden></p>
+          <details class="term-sample">
+            <summary>试匹配</summary>
+            <input id="term-sample" type="text" maxlength="2000" aria-label="测试术语匹配" autocomplete="off" spellcheck="false" placeholder="输入原文，在本机匹配">
+            <output id="term-matches" for="term-sample glossary"></output>
+          </details>
         </section>
-
-        <div class="footer-actions">
-          <div>
-            <strong>保存后用于新翻译</strong>
-            <span class="muted">测试会发送短句并使用模型额度。</span>
-          </div>
-          <div class="button-row">
-            <button id="test" type="button">保存并测试</button>
-            <button id="save" class="primary" type="button">保存设置</button>
-          </div>
+        <div id="draft-actions" class="footer-actions" hidden>
+          <strong id="draft-state" role="status"></strong>
+          <button id="discard" class="quiet" type="button" hidden>撤销修改</button>
+          <button id="save" class="primary" type="button">保存</button>
         </div>
       </fieldset>
 
-      <section id="appearance-settings" class="settings-card translation-style-card" aria-labelledby="translation-style-title">
-        <div class="section-heading">
-          <div><h2 id="translation-style-title">阅读与显示</h2></div>
-          <button id="translation-style-reset" class="text-button" type="button">恢复默认</button>
-        </div>
-        <p class="muted section-intro">显示偏好自动保存，已翻译的网页会同步更新。</p>
-        <label class="field prominent-field"><span>显示方式</span><select id="display-mode"><option value="bilingual">双语对照</option><option value="translation-only">仅显示译文</option></select></label>
-        <p class="muted field-help">仅译文模式会保留带链接、控件或复杂排版的原文。</p>
-        <p id="display-mode-status" class="muted setting-status" role="status" aria-live="polite">正在读取显示方式…</p>
-        <div class="appearance-divider"></div>
-        <div class="model-grid">
-          <label class="field prominent-field"><span>装饰样式</span><select id="translation-style-preset"></select></label>
-          <label class="field prominent-field"><span>译文字号</span><select id="translation-font-scale" aria-describedby="translation-font-help"></select></label>
-        </div>
-        <p id="translation-font-help" class="sr-only">字号相对网页默认译文字号调整。</p>
-        <div class="model-grid translation-colors">
-          <div class="translation-color-field">
-            <label for="translation-text-color">译文颜色</label>
-            <div class="translation-color-control">
+      <section id="appearance-settings" class="pane-grid" aria-label="阅读样式" hidden>
+        <div class="settings-card style-sheet">
+          <div class="control-row">
+            <span>网页显示</span>
+            <div id="display-mode" class="proof-choices" role="group" aria-label="网页显示方式">
+              <button data-mode="bilingual" aria-pressed="true">双语</button>
+              <button data-mode="translation-only" aria-pressed="false">仅译文</button>
+            </div>
+          </div>
+          <div class="pattern-set" id="pattern-set" role="group" aria-label="译文样式"></div>
+          <div class="control-row">
+            <span>译文字体</span>
+            <div id="font-options" class="proof-choices" role="group" aria-label="网页译文字体">
+              <button data-family="" aria-pressed="true" title="跟随网站字体">随网页</button>
+              <button data-family="song" aria-pressed="false">宋体</button>
+              <button data-family="sans" aria-pressed="false">黑体</button>
+            </div>
+          </div>
+          <div class="control-row colors">
+            <span>译文字色</span>
+            <div id="swatches" role="group" aria-label="译文颜色"></div>
+          </div>
+          <label class="slider-row">
+            <span>字号</span>
+            <input id="translation-size" type="range" min="0" max="3" step="1">
+            <output id="size-current" for="translation-size" aria-label="当前字号"></output>
+          </label>
+          <label class="slider-row">
+            <span>行距</span>
+            <input id="translation-leading" type="range" min="1.4" max="2.2" step=".05">
+            <output for="translation-leading"></output>
+          </label>
+          <details class="custom-colors">
+            <summary>自定颜色</summary>
+            <div class="picker-row">
+              <label for="translation-text-color">译文</label>
               <input id="translation-text-color" type="color" aria-describedby="translation-text-color-value">
-              <span id="translation-text-color-value" class="translation-color-value"></span>
+              <span id="translation-text-color-value" class="muted"></span>
               <button id="translation-text-color-reset" class="text-button" type="button" aria-label="恢复默认译文颜色">默认</button>
             </div>
-          </div>
-          <div class="translation-color-field">
-            <label for="translation-background-color">背景颜色</label>
-            <div class="translation-color-control">
-              <input id="translation-background-color" type="color" aria-describedby="translation-background-color-value translation-colors-help">
-              <span id="translation-background-color-value" class="translation-color-value"></span>
+            <div class="picker-row">
+              <label for="translation-background-color">背景</label>
+              <input id="translation-background-color" type="color" aria-describedby="translation-background-color-value">
+              <span id="translation-background-color-value" class="muted"></span>
               <button id="translation-background-color-reset" class="text-button" type="button" aria-label="恢复默认背景颜色">默认</button>
             </div>
+          </details>
+          <p id="display-mode-status" class="setting-status" role="status"></p>
+          <p id="translation-style-status" class="setting-status" role="status"></p>
+        </div>
+        <div class="preview-pane">
+          <div class="settings-card translation-preview-card" role="group" aria-label="译文样式预览">
+            <h2 lang="en">On the <i>Horizon</i></h2>
+            <p class="translation-preview-original" lang="en">The last light of day fell across the water. For a moment, there was no horizon.</p>
+            <p id="translation-style-preview" lang="zh-CN">暮色落在水面上。有那么一刻，天地之间没有了界线。</p>
+          </div>
+          <section id="floating-settings" class="floating" aria-label="网页工具">
+            <label class="setting-toggle">
+              <span>悬浮工具</span>
+              <input id="floating-enabled" class="switch" type="checkbox" role="switch" checked disabled>
+            </label>
+            <p id="floating-status" class="setting-status" role="status"></p>
+            <details class="keyboard-shortcuts"><summary>快捷键</summary>
+              <div><span>翻译网页</span><span data-shortcut="translate-page"></span></div>
+              <div><span>恢复原文</span><span data-shortcut="restore-page"></span></div>
+              <div><span>划词与悬停</span><kbd id="quick-key">Alt + T</kbd></div>
+            </details>
+          </section>
+        </div>
+      </section>
+      <section id="caption-settings" class="pane-grid" aria-label="视频字幕" hidden>
+        <div class="settings-card caption-sheet">
+          <div id="caption-fields"></div>
+          <p id="caption-status" class="setting-status" role="status"></p>
+        </div>
+        <div class="film-still" id="caption-preview" role="group" aria-label="字幕效果">
+          <svg class="scene" aria-hidden="true" preserveAspectRatio="xMidYMid slice" viewBox="0 0 640 360">
+            <defs>
+              <linearGradient id="mist" x2="0" y2="1">
+                <stop stop-color="#133438"/><stop offset=".59" stop-color="#93bdb0"/><stop offset="1" stop-color="#446d69"/>
+              </linearGradient>
+            </defs>
+            <path fill="url(#mist)" d="M0 0h640v360H0z"/>
+            <circle cx="398" cy="117" r="32" fill="#f1ebc9"/>
+            <path fill="#487674" d="M0 110 Q120 150 171 141 T351 156 T476 135 T640 89V220H0Z"/>
+            <path fill="#255356" d="M0 116 Q86 132 121 157 C160 175 211 167 260 179 L347 193H0ZM423 191 Q471 176 502 156 T640 110V194Z"/>
+            <path fill="#163d44" d="M0 144 C80 146 116 183 197 190 L263 197H0ZM473 197 Q519 193 565 169 T640 135V199Z"/>
+            <path stroke="#f2ecc2" opacity=".55" stroke-linecap="round" d="M371 205h48m-25 3h19m-36 3h19m-6 4h45m-67 5h35m-16 6h24m-53 9h54m-20 7h37"/>
+            <path stroke="#162c33" fill="none" stroke-linecap="round" d="M211 121q9 0 13 5 4-5 12-5m11-14q5 0 8 4 4-4 9-4"/>
+          </svg>
+          <div class="preview-cues"><span lang="en">The water is still.</span><span>水面如镜。</span></div>
+          <i class="film-track" aria-hidden="true"></i>
+        </div>
+      </section>
+      <section id="cache-settings" class="pane-grid" aria-label="网站与数据" hidden>
+        <div class="settings-card cache-sheet">
+          <label class="setting-toggle"><span>保存网页译文</span><input id="cache-enabled" class="switch" type="checkbox" role="switch" checked disabled></label>
+          <p id="cache-summary" class="muted"></p>
+          <details class="muted"><summary>本机保存 30 天</summary>
+            <p>保留网站、内容指纹和译文。译文可能含私人信息。</p>
+          </details>
+          <label class="field" hidden><span>网站缓存</span><select id="cache-origin" disabled aria-label="选择要清除缓存的网站"></select></label>
+          <div class="button-row" hidden><button id="cache-clear-site" type="button" disabled>清除此网站</button><button class="danger-text" id="cache-clear-all" type="button" disabled>清除全部缓存</button></div>
+          <p id="cache-status" class="setting-status" role="status"></p>
+          <div class="setting-toggle" id="books-summary" hidden>
+            <span id="books-count"></span>
+            <button class="danger-text" type="button" id="books-clear">移除全部</button>
           </div>
         </div>
-        <p id="translation-colors-help" class="muted translation-colors-help">自定义颜色在深浅模式下保持不变。</p>
-        <div class="translation-preview-card" aria-label="译文样式预览">
-          <span class="translation-preview-label"><span class="preview-dot" aria-hidden="true"></span>实时预览</span>
-          <p class="translation-preview-original" lang="en">We stopped to listen to the rain on the leaves.</p>
-          <div id="translation-style-preview" lang="zh-CN">我们停下脚步，听雨打树叶。</div>
-        </div>
-        <p id="translation-style-status" class="muted translation-style-status" role="status" aria-live="polite">正在读取样式…</p>
-      </section>
-      <section id="floating-settings" class="settings-card" aria-labelledby="floating-title">
-        <div class="section-heading"><div><h2 id="floating-title">网页悬浮工具</h2></div></div>
-        <label class="setting-toggle" for="floating-enabled">
-          <span><strong>显示悬浮工具</strong><span class="muted">在页面边缘查看进度、停止或恢复原文。</span></span>
-          <input id="floating-enabled" class="switch" type="checkbox" role="switch" checked disabled aria-describedby="floating-help" />
-        </label>
-        <p id="floating-help" class="muted field-help">开始翻译后出现，可以拖动。</p>
-        <p id="floating-status" class="muted setting-status" role="status" aria-live="polite">正在读取悬浮工具设置…</p>
-        <div class="keyboard-shortcuts" aria-label="快捷键">
-          <span>翻译页面 <span><kbd>Alt</kbd><span class="key-plus">+</span><kbd>A</kbd></span></span>
-          <span>恢复原文 <span><kbd>Alt</kbd><span class="key-plus">+</span><kbd>R</kbd></span></span>
-        </div>
-      </section>
-      <section id="cache-settings" class="settings-card" aria-labelledby="cache-title">
-        <div class="section-heading"><div><h2 id="cache-title">翻译缓存</h2></div></div>
-        <label class="cache-toggle setting-toggle"><span><strong>记住翻译结果</strong><span class="muted">刷新或再次访问时，优先使用已完成的译文。</span></span><input id="cache-enabled" class="switch" type="checkbox" role="switch" checked disabled></label>
-        <p id="cache-summary" class="muted">正在读取缓存…</p>
-        <p class="muted field-help">网页译文、网站和内容指纹在本机保留最多 30 天。译文可能含私人信息。原文、完整网址、文件和字幕不写入此缓存。</p>
-        <label class="field"><span>网站缓存</span><select id="cache-origin" disabled aria-label="选择要清除缓存的网站"></select></label>
-        <div class="button-row"><button id="cache-clear-site" type="button" disabled>清除此网站</button><button id="cache-clear-all" type="button" disabled>清除全部缓存</button></div>
-        <p id="cache-status" class="muted" role="status" aria-live="polite"></p>
+        <section class="settings-card sites-sheet">
+          <h2>网站规则</h2>
+          <div id="site-list"></div>
+          <p id="site-status" class="setting-status" role="status"></p>
+        </section>
       </section>
     </main>
     </div>
+    <dialog id="guide-dialog" aria-labelledby="guide-title">
+      <form method="dialog">
+        <div class="local-heading">
+          <h2 id="guide-title">安装辅助程序</h2>
+          <button class="text-button" aria-label="关闭">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button>
+        </div>
+        <p>在试用包的解压目录打开终端，运行</p>
+        <code id="guide-command">node scripts/install-host.mjs --browser chrome</code>
+        <p class="muted">macOS 或 Linux · Node.js 22.12+</p>
+        <div class="button-row">
+          <button id="copy-install" type="button">复制命令</button>
+          <button class="primary">完成</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="local-dialog" aria-labelledby="local-title">
+      <form id="local-form">
+        <div class="local-heading">
+          <h2 id="local-title">本机直连</h2>
+          <button type="button" class="text-button" id="local-close" aria-label="关闭">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
+          </button>
+        </div>
+        <p class="muted">仅支持免密的 OpenAI 兼容接口</p>
+        <label class="field"><span>本机端口</span>
+          <span class="local-address"><span>127.0.0.1</span><span aria-hidden="true">:</span>
+            <input type="text" inputmode="numeric" id="local-port" required maxlength="5" pattern="[1-9][0-9]{0,4}" autocomplete="off" />
+          </span>
+        </label>
+        <label class="field"><span>模型 ID</span>
+          <input type="text" id="local-model" maxlength="200" required autocomplete="off" spellcheck="false" />
+        </label>
+        <p class="error" role="alert" id="local-error" hidden></p>
+        <div class="button-row">
+          <button type="button" id="use-host" class="text-button" hidden>改用辅助程序</button>
+          <button type="submit" id="use-local" class="primary">使用直连</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="plan-welcome">
-      <h2>已启用 ChatGPT 计划</h2>
-      <p>翻译会使用你的 ChatGPT 计划用量。你可以随时查看当前用量。</p>
+      <h2>ChatGPT 计划</h2>
+      <p>翻译会使用当前账号的计划用量。</p>
       <div class="button-row dialog-actions">
         <a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">管理用量</a>
         <button id="ack-plan-welcome" class="primary" type="button">知道了</button>
       </div>
+    </dialog>
+    <dialog id="term-conflicts" aria-labelledby="conflict-heading">
+      <form method="dialog">
+        <h2 id="conflict-heading">选择保留的译法</h2>
+        <div id="term-choices"></div>
+        <div class="button-row">
+          <button value="cancel">取消</button>
+          <button value="save" class="primary" id="term-resolve" disabled>保存</button>
+        </div>
+      </form>
     </dialog>
     <script type="module" src="./options.js"></script>
   </body>

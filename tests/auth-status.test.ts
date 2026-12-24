@@ -40,6 +40,25 @@ async function seed(store: AuthStore, profiles: StoredProfile[]): Promise<void> 
   });
 }
 
+test("status exposes only the selected profile and display fields, never credentials or a pending refresh", async t => {
+  const dataDir = await directory(t);
+  const auth = new ChatGPTAuth({ dataDir });
+  const one = profile("one");
+  one.email = "reader@example.test";
+  one.idToken = "fixture-id";
+  one.pendingRefresh = { credentials: one.credentials!, idToken:"new", scopes:one.scopes, receivedAt:Date.now() };
+  const two = profile("two");
+  two.scopes = [];
+  await seed(new AuthStore(dataDir),[one,two]);
+  const visible = [{id:"one",label:"one",email:one.email},{id:"two",label:"two"}];
+  assert.deepEqual(await auth.status(), {
+    state:"signed_in", profiles:visible, profile:visible[0], planEnabled:true,
+  });
+  assert.deepEqual(await auth.selectProfile("two"), {
+    state:"signed_in", profiles:visible, profile:visible[1], planEnabled:false,
+  });
+});
+
 test("six concurrent status readers share one file-lock attempt across auth instances", async (t) => {
   const dataDir = await directory(t);
   const lock = t.mock.method(lockfile, "lock");

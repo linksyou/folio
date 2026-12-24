@@ -1,0 +1,307 @@
+import assert from "node:assert/strict";
+import type { Page, Worker } from "playwright";
+import { setTimeout as delay } from "node:timers/promises";
+import { eventually, pass, snap } from "./reading-checks.js";
+import { dialogue } from "../tests/fixtures/reading.js";
+
+type PlayerCheck = {
+  web: Page;
+  popup: Page;
+  worker: Worker;
+  calls(): Promise<string[]>;
+  click(selector: string): Promise<void>;
+  open(): Promise<void>;
+};
+
+export async function checkPlayer({ web, popup, worker, calls, click, open }: PlayerCheck) {
+  await web.goto("https://folio.test/movie");
+  await web.waitForFunction(() => document.querySelector("video")!.readyState >= 2);
+  await web.evaluate(async lines => {
+    const video = document.querySelector("video")!;
+    const track = video.addTextTrack("subtitles", "English", "en");
+    for (const [i, text] of lines.entries()) track.addCue(new VTTCue(i * 3, i * 3 + 3, text));
+    track.mode = "disabled";
+  }, dialogue.map(pair => pair[0]));
+  await open();
+  const caption = web.locator('[data-folio-ui="captions"]');
+  const currentCaption = async (text: string) => {
+    await eventually(async () => await caption.count() === 1 && await caption.isVisible() &&
+      (await caption.locator("span").last().innerText()) === text, "missing subtitle " + text);
+  };
+  const seek = (seconds: number) => web.evaluate(async time => {
+    const video = document.querySelector("video")!;
+    video.pause();
+    await new Promise<void>(resolve => {
+      video.addEventListener("seeked", () => resolve(), { once: true });
+      video.currentTime = time;
+    });
+  }, seconds);
+  await click("#captions");
+  await currentCaption(dialogue[0][1]);
+  assert.equal(await web.evaluate(() => document.querySelector("video")!.currentTime), 0);
+  await web.evaluate(async () => {
+    const video = document.querySelector("video")!;
+    await video.play();
+    await new Promise<void>(resolve => video.addEventListener("timeupdate", () => resolve(), { once: true }));
+    video.pause();
+  });
+  assert.equal(await caption.locator("span").first().innerText(), dialogue[0][0]);
+  const beforeToggle = (await calls()).length;
+  await click("#translation-only");
+  await eventually(async () => await caption.locator("span").first().textContent() === "", "hide Folio original");
+  await currentCaption(dialogue[0][1]);
+  await web.screenshot({ path: snap("captions-only") });
+  await click("#bilingual");
+  await eventually(async () => await caption.locator("span").first().innerText() === dialogue[0][0], "restore Folio original");
+  await click("#more summary");
+  await popup.locator("#video-timing").waitFor({ state: "visible" });
+  assert.match(await popup.locator("#video-timing").innerText(), /字幕首条 .*预译/);
+  await click("#more summary");
+  assert.equal((await calls()).length, beforeToggle);
+  pass("subtitles · live bilingual switch without generation, timings on demand");
+  const idle = await popup.evaluate(() => chrome.runtime.sendMessage({ type: "page.action", action: "status" }));
+  assert(idle.ok && idle.result.status === "idle", "captions must not break page-only commands");
+  await web.screenshot({ path: snap("captions") });
+  const bar = caption.getByRole("group",{name:"字幕样式"});
+  await eventually(async () => await bar.evaluate(e=>getComputedStyle(e).opacity==="0"),"captions idle");
+  const showTools = async () => {
+    const r = (await caption.boundingBox())!;
+    await web.mouse.move(r.x+r.width/2,r.y+r.height/2);
+    await eventually(async () => await bar.evaluate(e=>getComputedStyle(e).opacity==="1"),"reveal caption controls");
+  };
+  await showTools();
+  const font = () => caption.evaluate(e=>parseFloat(getComputedStyle(e).fontSize));
+  const prior = await font();
+  await bar.getByRole("button",{name:"放大字幕"}).click();
+  await eventually(async () => (await font()) > prior,"size");
+  await bar.getByRole("button",{name:"减小字幕"}).click();
+  const slider = bar.getByRole("slider");
+  await slider.press("ArrowLeft");
+  assert.equal(await slider.inputValue(),"79");
+  await slider.press("ArrowRight");
+  await bar.getByRole("button",{name:"显示双语"}).click();
+  await eventually(async () => await caption.locator("span").first().textContent()==="", "toolbar bilingual off");
+  await bar.getByRole("button",{name:"显示双语"}).click();
+  await eventually(async () => await caption.locator("span").first().textContent()===dialogue[0][0],"toolbar bilingual on");
+  const handle = bar.locator(".handle");
+  const r = (await handle.boundingBox())!;
+  const startY = (await caption.boundingBox())!.y;
+  await web.mouse.move(r.x+r.width/2,r.y+r.height/2);
+  await web.mouse.down();
+  await web.mouse.move(r.x+r.width/2,r.y+r.height/2-60,{steps:8});
+  await web.mouse.up();
+  await eventually(async () => (await caption.boundingBox())!.y < startY-45, "drag caption");
+  await web.screenshot({path:snap("caption-controls")});
+  await handle.press("Home");
+  await eventually(async () => Math.abs((await caption.boundingBox())!.y-startY)<3,"reset caption");
+  await handle.press("Escape");
+  await eventually(async () => await bar.evaluate(e=>getComputedStyle(e).opacity==="0"),"hide tools");
+  assert.equal((await calls()).length,beforeToggle);
+  pass("controls · drag captions, change opacity, size and language, keyboard reset, no generation");
+  const ahead = await worker.evaluate(() => nativeFixture.requests.filter(r => r.kind === "subtitle" && r.priority === "prefetch"));
+  assert.equal(ahead.length, 1);
+  assert.deepEqual(ahead[0].texts, dialogue.slice(1,5).map(d => d[0]));
+  await web.evaluate(() => document.querySelector("video")!.requestFullscreen());
+  const nativeLine = async () => web.evaluate(() =>
+    (document.querySelector<HTMLTrackElement>("track[data-folio-ui]")?.track.activeCues?.[0] as VTTCue)?.text);
+  await eventually(async () => await nativeLine() === dialogue[0].join("\n"), "native fullscreen captions");
+  const order = (translationFirst: boolean) => worker.evaluate(async first => {
+    const key = "folio.captionStyle";
+    const current = (await chrome.storage.local.get(key))[key] as object;
+    await chrome.storage.local.set({[key]:{...current,translationFirst:first}});
+  }, translationFirst);
+  await order(true);
+  await eventually(async () => await nativeLine() === [...dialogue[0]].reverse().join("\n"), "reverse active fullscreen pair");
+  await order(false);
+  await eventually(async () => await nativeLine() === dialogue[0].join("\n"), "restore active fullscreen pair");
+  assert.equal((await calls()).length, beforeToggle);
+  await seek(6.2);
+  await eventually(async () => await nativeLine() === dialogue[2].join("\n"), "native fullscreen seek");
+  await web.screenshot({ path: snap("fullscreen") });
+  await web.evaluate(() => document.exitFullscreen());
+  await currentCaption(dialogue[2][1]);
+  assert.equal(await web.evaluate(() => document.querySelector("video")!.textTracks.length), 1);
+  assert.equal(await web.evaluate(() => document.querySelector("video")!.textTracks[0].mode), "hidden");
+  pass("fullscreen video · native subtitle track, seek and automatic cleanup");
+  const metrics = await popup.evaluate(() => chrome.runtime.sendMessage({ type: "video.action", action: "status" }));
+  assert(metrics.ok && metrics.result.readyOnTime >= 1);
+  await web.evaluate(() => {
+    const video = document.querySelector("video")!;
+    const second = video.addTextTrack("subtitles", "Another track");
+    second.addCue(new VTTCue(0, 18, "A quiet morning"));
+    second.mode = "showing";
+  });
+  await currentCaption("静谧的清晨");
+  assert.equal(await caption.locator("span").first().textContent(), "");
+  await click("#captions");
+  await caption.waitFor({ state: "detached" });
+  assert.deepEqual(await web.evaluate(() => Array.from(document.querySelector("video")!.textTracks, t => t.mode)), ["disabled", "showing"]);
+  pass("online video · real playback, native track, 4 upcoming lines, seek, warm hit, track change, cleanup");
+
+  await worker.evaluate(() => nativeFixture.delay = 460);
+  await web.evaluate(() => document.querySelector("video")!.textTracks[1].mode = "disabled");
+  await seek(0.3);
+  const previous = (await calls()).length;
+  await click("#captions");
+  await eventually(async () => (await calls()).length > previous, "current caption not requested");
+  await seek(15.1);
+  await currentCaption(dialogue[5][1]);
+  assert(!(await caption.locator("span").allTextContents()).some(s => s.includes(dialogue[0][1])));
+  await seek(5);
+  await click("#captions");
+  await delay(500);
+  assert.equal(await caption.count(), 0);
+  assert.equal(await web.evaluate(() => document.querySelector("video")!.textTracks[0].mode), "disabled");
+  pass("video · slow late replies rejected on seek and stop, restored track state");
+
+  // Freeze only the forecast's final response. Real playback must adopt
+  // the draft, and no additional request should be made for the second cue.
+  await worker.evaluate(() => { nativeFixture.delay = 20; nativeFixture.holdForecast = true; });
+  await web.reload();
+  await web.waitForFunction(() => document.querySelector("video")!.readyState >= 2);
+  await web.evaluate(([one, two]) => {
+    const video = document.querySelector("video")!;
+    const track = video.addTextTrack("subtitles", "Preview", "en");
+    track.addCue(new VTTCue(0, 0.5, one));
+    track.addCue(new VTTCue(0.5, 3.5, two));
+  }, dialogue.slice(0, 2).map(row => row[0]));
+  await open();
+  const beforeAdvance = (await calls()).length;
+  await click("#captions");
+  await currentCaption(dialogue[0][1]);
+  await web.evaluate(() => document.querySelector("video")!.play());
+  await currentCaption(dialogue[1][1].slice(0, 2));
+  await web.evaluate(() => document.querySelector("video")!.pause());
+  await worker.evaluate(() => { nativeFixture.releaseForecast(); nativeFixture.holdForecast = false; });
+  await currentCaption(dialogue[1][1]);
+  assert.deepEqual((await calls()).slice(beforeAdvance).sort(), dialogue.slice(0, 2).map(row => row[0]).sort());
+  await click("#captions");
+  await caption.waitFor({ state: "detached" });
+  pass("playback · adopt a live draft, complete without resending, then discard on stop");
+
+  await web.reload();
+  await web.waitForFunction(() => document.querySelector("video")!.readyState >= 2);
+  await web.evaluate(() => {
+    const track = document.querySelector("video")!.addTextTrack("subtitles", "Reruns", "en");
+    track.addCue(new VTTCue(0, 1, "We rowed to shore."));
+    track.addCue(new VTTCue(1, 3, "Bank"));
+    track.addCue(new VTTCue(12.5, 14, "I need to withdraw cash."));
+    track.addCue(new VTTCue(14, 16, "Bank"));
+  });
+  await open();
+  await worker.evaluate(() => nativeFixture.dictionary.Bank = "河岸");
+  const beforeHomonym = (await calls()).length;
+  await click("#captions");
+  await seek(1.5);
+  await currentCaption("河岸");
+  await worker.evaluate(() => nativeFixture.dictionary.Bank = "银行");
+  await seek(14.8);
+  await currentCaption("银行");
+  const beforeReplay = (await calls()).slice(beforeHomonym).filter(c => c === "Bank").length;
+  await seek(1.5);
+  await currentCaption("河岸");
+  assert.equal((await calls()).slice(beforeHomonym).filter(c => c === "Bank").length, beforeReplay);
+  const contexts = await worker.evaluate(() => nativeFixture.requests.filter(r => r.texts.includes("Bank")).map(r => r.preceding?.at(-1)));
+  assert(contexts.includes("We rowed to shore.") && contexts.includes("I need to withdraw cash."));
+  await click("#captions");
+  await caption.waitFor({ state: "detached" });
+  pass("native cues · a repeated word keeps its own context and translation on seek and replay");
+
+  await web.reload();
+  await web.waitForFunction(() => document.querySelector("video")!.readyState >= 2);
+  await open();
+  await click("#captions");
+  await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent?.includes("打开字幕"));
+  const external = "1\n00:00:00,000 --> 00:00:02,000\n" + dialogue[0][0]
+    + "\n\n2\n00:00:03,000 --> 00:00:05,000\n" + dialogue[1][0] + "\n";
+  await worker.evaluate(() => { nativeFixture.mode = "error:INVALID_RESPONSE"; });
+  await popup.locator("#local-caption").setInputFiles({
+    name:"private-file-name.srt",mimeType:"application/x-subrip",buffer:Buffer.from(external),
+  });
+  await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent === "此句保留原文");
+  assert.equal(await caption.locator("span").first().innerText(),dialogue[0][0]);
+  assert.equal(await caption.locator("span").last().textContent(),"");
+  await worker.evaluate(() => { nativeFixture.mode = "ok"; });
+  assert.equal(await popup.locator("#add-caption").textContent(),"移除字幕");
+  await seek(3.2);
+  await currentCaption(dialogue[1][1]);
+  pass("video · one malformed cue keeps its original and the next still translates");
+  await seek(.2);
+  await currentCaption(dialogue[0][1]);
+  assert(!(await calls()).some(text=>text.includes("private-file-name")||text.includes("-->")));
+  await click("#add-caption");
+  await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent?.includes("打开字幕"));
+  await caption.waitFor({state:"hidden"});
+  await web.evaluate(() => {
+    const menu = document.createElement("div");
+    menu.className = "bpx-player-ctrl-subtitle";
+    menu.innerHTML = '<div class="bili-subtitle-x-subtitle-panel-text">Preview should never leave this page</div>';
+    document.querySelector(".html5-video-player")!.append(menu);
+  });
+  pass("web sidecar · load SRT into active player, seek, leave the filename local, detach");
+  await web.evaluate(([original]) => {
+    const outer = document.createElement("div");
+    outer.className = "caption-window";
+    outer.innerHTML = '<span class="ytp-caption-segment"></span>';
+    document.querySelector(".html5-video-player")!.append(outer);
+    const span = outer.firstElementChild!;
+    span.textContent = "incomplete-live-word";
+    setTimeout(() => span.textContent = original, 20);
+  }, dialogue[0]);
+  await currentCaption(dialogue[0][1]);
+  assert(!(await calls()).includes("incomplete-live-word"));
+  assert(!(await calls()).some(line=>line.includes("Preview should never leave this page")));
+  await web.screenshot({ path: snap("visible-captions") });
+  await web.evaluate(text => {
+    document.querySelector(".html5-video-player")!.className = "bpx-player-container";
+    document.querySelector(".caption-window")!.className = "bpx-player-subtitle-wrap";
+    const node = document.querySelector(".ytp-caption-segment")!;
+    node.className = "bpx-player-subtitle-panel-text";
+    node.textContent = text;
+  }, dialogue[1][0]);
+  await currentCaption(dialogue[1][1]);
+  await web.evaluate(() => {
+    const player = document.querySelector(".bpx-player-container")!;
+    player.className = "html5-video-player";
+    const error = document.createElement("div");
+    error.className = "ytp-error";
+    error.textContent = "Playback failed";
+    player.append(error);
+  });
+  await caption.waitFor({state:"hidden"});
+  await web.locator(".ytp-error").evaluate(node=>node.remove());
+  await currentCaption(dialogue[1][1]);
+  pass("video · no overlays during player failure, automatically recover after playback resumes");
+  const sameLanguage = "这是一段已经完成翻译的中文文章。";
+  const beforeChinese = (await calls()).length;
+  await web.locator(".bpx-player-subtitle-panel-text").evaluate((el, text) => el.textContent = text, sameLanguage);
+  await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent?.includes("已是"));
+  await caption.waitFor({ state: "hidden" });
+  assert.equal((await calls()).length, beforeChinese);
+  for (const [index, [container, wrapper, selector]] of [
+    ["video-js", "vjs-text-track-display", "vjs-text-track-cue"],
+    ["plyr", "plyr__captions", "plyr__caption"],
+    ["dplayer", "dplayer-subtitle", ""],
+  ].entries()) {
+    const [source, translated] = dialogue[index + 2];
+    await web.evaluate(({ container, wrapper, selector, source }) => {
+      const player = document.querySelector("video")!.parentElement!;
+      player.className = container;
+      const box = player.lastElementChild!;
+      box.className = wrapper;
+      const p = document.createElement("p");
+      p.className = selector;
+      p.textContent = source;
+      const hidden = p.cloneNode() as HTMLElement;
+      hidden.textContent = "hidden subtitle";
+      hidden.style.opacity = "0";
+      box.replaceChildren(p, hidden);
+    }, { container, wrapper, selector, source });
+    await currentCaption(translated);
+  }
+  assert(!(await calls()).some(text => text.includes("hidden subtitle")));
+  pass("player layouts · Video.js, Plyr and DPlayer DOM fixtures, hidden text and target language");
+  await web.evaluate(() => history.pushState(null, "", "/different"));
+  await caption.waitFor({ state: "detached" });
+  pass("player layouts · missing track, YouTube and Bilibili DOM fixtures, interim words, SPA navigation");
+}

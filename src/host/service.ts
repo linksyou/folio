@@ -1,15 +1,19 @@
-import { createHash } from "node:crypto";
+import { textDigest } from "../shared/text-digest.js";
+import { StatusSnapshot } from "./status-snapshot.js";
+import { capacity, dedicatedModel, workerCeiling } from "../shared/capacity.js";
 import { AppError } from "../shared/errors.js";
 import { PROTOCOL_VERSION, type AuthStatus, type HostCommand, type HostStatus, type Translation } from "../shared/protocol.js";
-import { ChatGPTAuth } from "./auth/index.js";
-import { ModelProviders } from "./providers.js";
+import type { ChatGPTAuth } from "./auth/index.js";
+import type { ModelProviders } from "./providers.js";
 import { RequestQueue } from "./queue.js";
-import { publicSettings, SettingsStore, type Settings } from "./settings.js";
+import { modelRevision, publicSettings, type ConnectionSettings, type Settings } from "./connection-settings.js";
 import { TimingLog } from "../shared/diagnostics.js";
 
 /** Owns one browser connection. Network work is bounded across all its tabs. */
 export class HostService {
-  private readonly queue = new RequestQueue(2);
+  private readonly snapshot: StatusSnapshot;
+  private readonly queue = new RequestQueue();
+  private queueRevision?: string;
   private readonly jobs = new Map<string, { controller: AbortController; users: number }>();
   private readonly cancelled = new Set<string>();
   private readonly batches = new Map<string, { controller: AbortController; users: number }>();
@@ -21,20 +25,29 @@ export class HostService {
   private settingsWrites: Promise<void> = Promise.resolve();
 
   constructor(
-    private readonly settings: SettingsStore,
-    private readonly auth: ChatGPTAuth,
+    private readonly settings: ConnectionSettings,
+    private readonly auth: Pick<ChatGPTAuth, "status" | "signIn" | "cancelSignIn" | "signOut" | "selectProfile">,
     private readonly providers: ModelProviders,
-    private readonly options: { translationTimeoutMs?: number } = {},
-  ) {}
+    private readonly options: { translationTimeoutMs?: number; stamp?: () => string } = {},
+  ) {
+    this.snapshot = new StatusSnapshot(options.stamp);
+  }
 
-  private makeStatus(settings: Awaited<ReturnType<SettingsStore["read"]>>, auth: AuthStatus): HostStatus {
+  private async makeStatus(settings: Settings, auth: AuthStatus): Promise<HostStatus> {
     // Token refresh does not invalidate translations; changing account or configuration does.
-    const revision = createHash("sha256")
-      .update(JSON.stringify([settings.revision, auth.profile?.id, auth.state, auth.planEnabled]))
-      .digest("hex");
+    // Isolate the changed local MT context format without evicting other
+    // providers' saved results. Both connection modes use this identity.
+    const prompt = dedicatedModel(settings) && (settings.targetLanguage ?? "zh-CN") === "zh-CN"
+      ? ["hy-mt2-zh-cn-2"] : [];
+    const identify = (id:string) => textDigest(JSON.stringify([id,auth.profile?.id,auth.state,auth.planEnabled,...prompt]));
+    const model = modelRevision(settings);
+    const active = identify(settings.revision);
+    const [revision,cacheRevision] = await Promise.all([active,model === settings.revision ? active : identify(model)]);
+    this.queue.configure(capacity(settings), this.queueRevision !== revision, workerCeiling(settings));
+    this.queueRevision = revision;
     return {
-      protocolVersion: PROTOCOL_VERSION,
-      settings: publicSettings(settings), settingsRevision: revision, auth,
+      protocolVersion: PROTOCOL_VERSION, capabilities: ["adaptive-queue", "stream-window", "language", "context", "model", "inline-math", "glossary-base"],
+      settings: publicSettings(settings), settingsRevision: revision, cacheRevision, auth,
     };
   }
 
@@ -48,9 +61,12 @@ export class HostService {
     for (;;) {
       const writes = this.settingsWrites;
       await this.waitForWrite(writes, signal);
-      const [settings, auth] = await Promise.all([this.settings.read(), this.auth.status()]);
+      const snapshot = await this.snapshot.read(async () => {
+        const [settings, auth] = await Promise.all([this.settings.read(), this.auth.status()]);
+        return { settings, status: await this.makeStatus(settings, auth) };
+      });
       signal?.throwIfAborted();
-      if (writes === this.settingsWrites) return { settings, status: this.makeStatus(settings, auth) };
+      if (writes === this.settingsWrites) return snapshot;
     }
   }
 
@@ -62,14 +78,6 @@ export class HostService {
       signal.addEventListener("abort", cancel, { once: true });
       void writes.then(resolve, reject).finally(() => signal.removeEventListener("abort", cancel));
     });
-  }
-
-  private async waitForSettingsWrites(signal?: AbortSignal): Promise<void> {
-    for (;;) {
-      const writes = this.settingsWrites;
-      await this.waitForWrite(writes, signal);
-      if (writes === this.settingsWrites) return;
-    }
   }
 
   isTranslationActive(jobId: string, batchId: string): boolean {
@@ -88,12 +96,22 @@ export class HostService {
     switch (command.type) {
       case "status": return this.status();
       case "diagnostics.get": return this.timings.read();
+      case "settings.model":
+      case "settings.language":
       case "settings.save": {
         // Serialize saves as a transaction relative to request validation and
         // final results. Failed or presentation-only saves leave streams alive.
         const save = this.settingsWrites.then(async () => {
           const before = await this.settings.read();
-          const saved = await this.settings.save(command.settings);
+          if (command.type === "settings.model" && (await this.makeStatus(before, await this.auth.status())).settingsRevision !== command.revision) {
+            throw new AppError("CONFIG_REQUIRED", "连接已变化，请重新选择模型。");
+          }
+          const saved = command.type === "settings.model"
+            ? await this.settings.setModel(command.provider, command.model, before.revision)
+            : command.type === "settings.language"
+              ? await this.settings.setLanguage(command.targetLanguage)
+              : await this.settings.save(command.settings);
+          this.snapshot.invalidate();
           if (saved.revision !== before.revision) this.cancelAll();
           return this.makeStatus(saved, await this.auth.status());
         });
@@ -173,13 +191,11 @@ export class HostService {
         let completed = false;
         this.timings.mark("queue.enter", identity, { blocks: command.blocks.length, characters: command.blocks.reduce((n, b) => n + b.text.length, 0) });
         try {
-          return await this.queue.run(signal, async () => {
-            this.timings.mark("queue.leave", identity, { waitMs: performance.now() - started });
-            // The two files can change independently in another Host process.
-            // A slow auth read may outlive the settings read (or vice versa), so
-            // retain a second identity check before dispatching any model work.
-            const initial = await this.readSnapshot(signal);
-            if (initial.status.settingsRevision !== command.settingsRevision) {
+          return await this.queue.run(signal, async noteProgress => {
+            this.timings.mark("queue.leave", identity, { waitMs: performance.now() - started, slots: this.queue.limit });
+            // An atomic file generation brackets both reads in production.
+            // A store without generation stamps needs two fresh reads instead.
+            if (!this.options.stamp && (await this.status(signal)).settingsRevision !== command.settingsRevision) {
               throw new AppError("CONFIG_REQUIRED", "账号或配置已变化，请重新开始翻译。");
             }
             const { settings, status } = await this.readSnapshot(signal);
@@ -192,12 +208,12 @@ export class HostService {
             const progress = onProgress ? (translations: Translation[]) => {
               if (!signal.aborted && generation === this.generation) {
                 if (firstProgress) { this.timings.mark("provider.firstPreview", identity); firstProgress = false; }
+                noteProgress();
                 onProgress(translations);
               }
             } : undefined;
             const translated = await this.providers.translate(settings, command.blocks, signal, progress,
-              (stage, values) => this.timings.mark(stage, identity, values), command.kind);
-            await this.waitForSettingsWrites(signal);
+              (stage, values) => this.timings.mark(stage, identity, values), command.kind, command.context);
             const latest = await this.status(signal);
             if (signal.aborted || generation !== this.generation) {
               throw new AppError("CANCELLED", "翻译已停止。");
@@ -207,7 +223,7 @@ export class HostService {
             }
             completed = true;
             return translated;
-          }, command.priority);
+          }, command.priority, command.kind);
         } catch (error) {
           if (signal.reason instanceof AppError && signal.reason.code === "TIMEOUT") throw signal.reason;
           throw error;
@@ -249,6 +265,7 @@ export class HostService {
 
   cancelAll(): void {
     this.generation++;
+    this.snapshot.invalidate();
     for (const id of this.jobs.keys()) this.cancel(id);
     for (const controller of this.operations) controller.abort();
   }

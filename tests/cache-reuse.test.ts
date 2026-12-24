@@ -67,3 +67,42 @@ test("clearing while a request is running prevents a late cache refill", async (
   await ready;await reuse.clear();finish([]);await pending;
   assert.equal((await cache.stats()).entries,0);
 });
+
+test("a cached reply is validated before any paint, unlike a new host translation", async () => {
+  const cache = new TranslationCache({ store: new MemoryTranslationCacheStore() });
+  let checks = 0;
+  const reuse = new TranslationReuse(cache, {
+    async translate({ blocks }) { return blocks.map(b => ({ id: b.id, text: "原文" })); },
+    cancel() {},
+  });
+  const request = { jobId: "job", batchId: "first", origin: "https://example.test", url: "https://example.test/hello",
+    settingsRevision: "old", blocks: [{ id: "1", text: "source" }],
+    async verifyCache() { checks++; throw new Error("changed account"); },
+  };
+  await reuse.translate(request);
+  assert.equal(checks, 0);
+  let paints = 0;
+  await assert.rejects(reuse.translate({ ...request, batchId: "stale" }, () => paints++), /changed account/);
+  assert.equal(paints, 0);
+  assert.equal(checks, 1);
+  assert.equal((await reuse.translate({ ...request, batchId: "checked", verifyCache: async () => {} }))[0].text, "原文");
+});
+
+test("context keys survive changes in batch order, but never leak across different preceding passages", async () => {
+  const calls: string[] = [];
+  const cache = new TranslationCache({ store: new MemoryTranslationCacheStore() });
+  const reuse = new TranslationReuse(cache, {
+    async translate(req) {
+      calls.push(req.context?.previous?.[0] ?? "");
+      return req.blocks.map(b => ({ id: b.id, text: "译" + b.text }));
+    }, cancel() {},
+  });
+  const base = { jobId: "article", origin: "https://example.test", url: "https://example.test/text", settingsRevision: "r" };
+  const blocks = [{ id: "1", text: "One." }, { id: "2", text: "Two." }];
+  const ctx = (text: string) => ({ genre: "article" as const, previous: [text] });
+  const contexts = [ctx("Title."), ctx("One.")];
+  await reuse.translate({ ...base, batchId: "first", blocks, contexts });
+  await reuse.translate({ ...base, batchId: "jump", blocks: [blocks[1]], contexts: [contexts[1]] });
+  await reuse.translate({ ...base, batchId: "edit", blocks, contexts: [contexts[0], ctx("Another.")] });
+  assert.deepEqual(calls, ["Title.", "Another."]);
+});

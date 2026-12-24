@@ -11,7 +11,7 @@ const rounds = benchmark ? Number(process.env.FOLIO_BENCHMARK_ROUNDS ?? 5) : 1;
 if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > 100) throw new Error('FOLIO_BENCHMARK_ROUNDS must be 1..100');
 const bundle = await build({ entryPoints: ['tests/browser/page-harness.ts'], bundle: true, write: false,
   format: 'iife', platform: 'browser', target: 'chrome120' });
-const browser = await chromium.launch({ channel: process.env.FOLIO_BROWSER_CHANNEL || undefined });
+const browser = await chromium.launch({ executablePath: process.env.FOLIO_BROWSER_EXECUTABLE, channel: process.env.FOLIO_BROWSER_CHANNEL || undefined });
 async function bounded<T>(work: Promise<T>): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -23,12 +23,12 @@ async function bounded<T>(work: Promise<T>): Promise<T> {
 const regressions = [];
 const traces = [];
 try {
-  for (const name of benchmark ? [] : ['extraction', 'streaming', 'stop', 'dynamic', 'restore', 'fade-in',
+  for (const name of benchmark ? [] : ['page-replay', 'replay-races', 'update-burst', 'viewport-anchor', 'slow-screen', 'roots', 'extraction', 'streaming', 'stop', 'dynamic', 'restore', 'fade-in',
     'protected-text', 'protected-failure', 'protection-toggle', 'literal-marker', 'incremental', 'cache-capacity', 'retry-new-job',
-    'paired-math-extraction', 'paired-math', 'paired-math-races']) {
+    'inline', 'paired-math-extraction', 'paired-math', 'paired-math-races']) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
     try {
-      await context.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body></body></html>' }));
+      await context.route('**/*', route => route.fulfill({ contentType: 'text/html', body: route.request().url().includes("elsewhere.test") ? "<p>PRIVATE external origin test.</p>" : '<!doctype html><html lang="en"><head><meta charset="utf-8"></head><body></body></html>' }));
       const page = await context.newPage();
       page.setDefaultTimeout(15_000);
       await page.goto('https://folio.test/article');

@@ -5,6 +5,7 @@ import { publicError } from "../shared/errors.js";
 import { ChatGPTAuth } from "./auth/index.js";
 import { encodeMessage, MessageDecoder } from "./framing.js";
 import { ModelProviders } from "./providers.js";
+import { storageStamp } from "./storage-stamp.js";
 import { HostService } from "./service.js";
 import { createHttpTransport } from "./http.js";
 import { resolveProxySettings } from "./proxy.js";
@@ -25,6 +26,7 @@ const http = createHttpTransport({ proxy: resolveProxySettings() });
 const auth = new ChatGPTAuth({ dataDir: directory, fetch: http.fetch });
 const service = new HostService(
   new SettingsStore(directory), auth, new ModelProviders(auth, http.fetch, undefined, http.prepare),
+  { stamp: storageStamp(directory) },
 );
 const decoder = new MessageDecoder();
 const pending = new Set<Promise<void>>();

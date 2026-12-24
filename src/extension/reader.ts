@@ -1,57 +1,109 @@
-import { LANGUAGES, type TargetLanguage } from "../shared/languages.js";
+import { readerComparison } from "./files/reader-comparison.js";
+import { FileRevision } from "./files/file-revision.js";
+import { readerPicker } from "./files/reader-picker.js";
+import { restoreLines, showSavedPage } from "./files/reader-restore.js";
+import { readerSpot } from "./files/reader-spot.js";
+import { readerShelf, type SavedBook } from "./files/reader-shelf.js";
+import type { TargetLanguage } from "../shared/languages.js";
 import { pageError } from "../shared/page-feedback.js";
 import { publicError } from "../shared/errors.js";
-import { readDisplayMode } from "./display-settings.js";
-import { displayText, editedTranslation, exportFile, FileError, readingSource, type ReadingFile } from "./files/document.js";
-import { restoreProtectedText } from "../shared/protected-text.js";
+import { readerDisplay } from "./files/reader-display.js";
+import { readerTypography } from "./files/reader-typography.js";
+import { readerExport } from "./files/reader-export.js";
+import { FileError, type ReadingFile } from "./files/document.js";
+import { readingPassages } from "./files/reader-passages.js";
+import { readerPdf } from "./files/reader-pdf.js";
+import { readerNavigation } from "./files/reader-navigation.js";
+import { readerSearch } from "./files/reader-search.js";
+import { readerTerms } from "./files/reader-terms.js";
+import { readerEditor } from "./files/reader-editor.js";
+import { initializeCaptionOptions } from "./options-captions.js";
 import { LocalPlayer } from "./files/local-player.js";
 import { openFile } from "./files/open.js";
 import { translateFile } from "./files/translate.js";
 import { FILE_PORT, ReadingSession } from "./reading-channel.js";
 
-const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
-const pick = el<HTMLInputElement>("file");
-const media = el<HTMLInputElement>("media-file");
-const main = el("reading");
+import { required as el } from "./ui.js";
+import { readerToolbar } from "./files/reader-toolbar.js";
+
 const article = el("passages");
-const progress = el<HTMLProgressElement>("completion");
-const start = el<HTMLButtonElement>("translate");
-const save = el<HTMLButtonElement>("download");
 const errorBox = el("file-error");
-const warning = el<HTMLDialogElement>("replace");
-const editor = el<HTMLDialogElement>("editor");
-const editAction = el<HTMLTemplateElement>("edit-action");
-const drafts = new Map<number, string>();
 const video = document.querySelector("video")!;
-let activeCues: number[] = [];
-const player = new LocalPlayer(video, ids => {
-  for (const i of activeCues) rows[i]?.removeAttribute("aria-current");
-  for (const i of ids) rows[i]?.setAttribute("aria-current", "true");
-  activeCues = ids;
-});
+const view = readingPassages(article, i => player.seek(i), i => void translate(false, i));
+const nav = readerNavigation(view);
+const search = readerSearch(view, (row, match) => { nav.reveal(row, false, match); proof.focus(row); });
+const player: LocalPlayer = new LocalPlayer(video, nav.highlight, updatePlayer);
+initializeCaptionOptions();
+const tools = readerToolbar();
+const display = readerDisplay(view, nav.arrange, () => {
+  render();
+  search.refresh();
+  updatePlayer();
+}, () => proof.hide());
+const proof = readerPdf(view, nav.reveal, nav.arrange, () => display.showPdf());
+let review = false;
+let polish = false;
+let lastEdit: number | undefined;
+let lastFailure: number | undefined;
+let unsavedEdits = false;
 let file: ReadingFile | undefined;
 let name = "";
 let opening: AbortController | undefined;
+const output = readerExport(tools.save, error);
 let current: ReadingSession | undefined;
+let replacement: FileRevision | undefined;
 let revision: string | undefined;
 let target: TargetLanguage | undefined;
 let count = 0;
 let attempted = false;
-let bilingual = true;
 let firstMs: number | undefined;
 const completed = new Map<number, string>();
-const visible = new Set<number>();
-const failed = new Set<number>();
-const rows: HTMLElement[] = [];
-const outputs: HTMLElement[] = [];
-const observe = new IntersectionObserver(entries => {
-  for (const entry of entries) {
-    const i = Number((entry.target as HTMLElement).dataset.index);
-    if (rows[i] !== entry.target) continue;
-    if (entry.isIntersecting) visible.add(i);
-    else visible.delete(i);
-  }
+const failed = view.failures;
+const shelf = readerShelf({
+  open: load, error, document: () => file, forgetPosition: () => spot.reset(),
+  state: () => ({ revision, target, polish, review }),
+  rows: indices => Array.from(indices ?? completed.keys(), index => ({
+    index, text: completed.get(index)!, initial: editor.originals.get(index),
+    skipped: view.rows[index].dataset.state === "skipped",
+  })),
 });
+readerTypography(nav.arrange, shelf.available);
+const picker = readerPicker({
+  load: (next, clip) => load(next, undefined, clip),
+  pair: pairClip, format: () => file?.format,
+  blocked: () => reviewOpen() || editor.dialog.open,
+  error, busy: () => !!current, saved: () => shelf.saved,
+});
+const spot = readerSpot(view, nav.inset, () => opening ? undefined : shelf.book, () => file, shelf.positionChanged);
+const editor = readerEditor(view, completed,
+  () => opening || replacement ? undefined : file,
+  () => review && revision && target ? { revision, target } : undefined,
+  changes => {
+    for (const {index, after} of changes) {
+      const part = file!.passages[index];
+      if (part.cue) player.update(index, part, display.sourceOnly ? undefined : after, display.bilingual);
+      shelf.changed(index);
+    }
+    unsavedEdits = true;
+    search.refresh();
+    render();
+  }, nav.pin);
+const reviewFile = () => current || opening || output.busy || shelf.busy ? undefined : file;
+const comparison = readerComparison(view, completed, reviewFile, nav.reveal);
+const reviewOpen = () => terms.dialog.open || comparison.dialog.open || shelf.open;
+const terms = readerTerms(
+  reviewFile,
+  index => view.outputs[index] ? completed.get(index) : undefined, editor.apply);
+
+function buildRows(doc: ReadingFile) {
+  search.close();
+  comparison.reset();
+  lastFailure = lastEdit = undefined;
+  editor.originals.clear();
+  terms.reset();
+  unsavedEdits = false;
+  view.build(doc);
+}
 
 function error(message = "") {
   errorBox.textContent = message;
@@ -67,202 +119,92 @@ function render() {
   if (renderFrame) cancelAnimationFrame(renderFrame);
   renderFrame = 0;
   if (!file) return;
-  const done = count > 0 && completed.size === count;
-  const busy = !!current;
-  const isSubtitles = file.format === "srt" || file.format === "vtt";
-  const details = [`${completed.size} / ${count}${isSubtitles ? " 条" : " 段"}`];
-  if (failed.size) details.push(`${failed.size} 段失败`);
-  if (firstMs !== undefined) details.push(`首段 ${firstMs} 毫秒`);
-  el("target").textContent = target ? `译为${LANGUAGES[target].label}` : "本机预览";
-  el("file-progress").textContent = details.join(" · ");
-  el("bilingual").setAttribute("aria-pressed", String(bilingual));
-  el("bilingual").textContent = bilingual ? "双语" : "仅译文";
-  el("bilingual").setAttribute("aria-label", bilingual ? "切换为仅译文" : "切换为双语");
-  main.classList.toggle("only-translation", !bilingual);
-  start.hidden = done;
-  start.disabled = !!opening;
-  start.textContent = busy ? "停止翻译" : failed.size ? "重试未完成" : attempted ? "继续翻译" : "开始翻译";
-  save.hidden = !done;
-  save.textContent = bilingual ? "下载双语版" : "下载译文";
-  progress.hidden = done || !attempted;
-  progress.max = count;
-  progress.value = completed.size;
-  el("pair").hidden = !isSubtitles || player.attached;
-  el("file-note").hidden = attempted && !file.note;
-  el("file-note").textContent = [file.note, attempted ? "" : "开始后仅发送可译文字，关闭页面前请下载。"].filter(Boolean).join(" ");
-  el("local-media").hidden = !player.attached;
-  main.classList.toggle("with-video", player.attached);
+  comparison.render();
+  article.toggleAttribute("data-translating", !!current);
+  display.render(!!completed.size, file.format === "srt" || file.format === "vtt");
+  tools.render({
+    file, total: count, completed: completed.size, edited: editor.originals.size,
+    revising: replacement?.completed.size, failed: replacement ? 0 : failed.size,
+    target, firstMs, busy: !!current, opening: !!opening, attempted, bilingual: display.bilingual, playing: player.attached, review,
+  });
 }
-
-function buildRows(doc: ReadingFile) {
-  observe.disconnect();
-  drafts.clear();
-  rows.length = outputs.length = 0;
-  visible.clear();
-  const fragment = document.createDocumentFragment();
-  let group: DocumentFragment | HTMLDivElement = fragment;
-  for (const [i, part] of doc.passages.entries()) {
-    // A few offscreen groups are cheaper to lay out than thousands of
-    // individual containment boundaries. Keep all text accessible to Find.
-    if (doc.passages.length > 160 && i % 32 === 0) {
-      group = document.createElement("div");
-      group.className = "passage-group";
-      group.style.containIntrinsicBlockSize = `auto ${Math.min(32, doc.passages.length - i) * 92}px`;
-      fragment.append(group);
-    }
-    const row = document.createElement("section");
-    row.className = part.cue ? "cue" : part.heading ? "heading" : part.code ? "code" : "passage";
-    row.dataset.index = String(i);
-    if (part.label) {
-      const label = document.createElement(part.cue ? "button" : "small");
-      label.className = "location";
-      label.textContent = part.label;
-      if (label instanceof HTMLButtonElement && part.cue) {
-        label.disabled = true;
-        label.addEventListener("click", () => player.seek(i));
-      }
-      row.append(label);
-    }
-    const source = document.createElement(part.heading ? "h2" : "p");
-    source.className = "source";
-    source.textContent = readingSource(part);
-    const output = document.createElement("p");
-    output.className = "result";
-    row.append(source, output);
-    group.append(row);
-    rows.push(row);
-    outputs.push(output);
-    if (part.input) observe.observe(row);
-  }
-  article.replaceChildren(fragment);
-}
-
-function addEditAction(index: number) {
-  const button = editAction.content.firstElementChild!.cloneNode(true) as HTMLButtonElement;
-  button.setAttribute("aria-label", `修改第 ${index + 1} 段译文`);
-  rows[index].append(button);
-}
-
-article.addEventListener("click", event => {
-  const action = (event.target as Element).closest<HTMLButtonElement>(".edit-action");
-  if (!action || !file || opening) return;
-  const index = Number(action.parentElement!.dataset.index);
-  const part = file.passages[index];
-  const previous = completed.get(index)!;
-  const initial = drafts.get(index) ?? previous;
-  const input = el<HTMLTextAreaElement>("edit-text");
-  const error = el("edit-error");
-  error.hidden = true;
-  el("edit-source").textContent = readingSource(part);
-  input.value = restoreProtectedText(previous, part.protected);
-  el("edit-note").textContent = (part.protected.length ? "请保留原有标记和代码。" : "")
-    + "仅修改本页译文，下载时包含修改。";
-  el("undo-edit").hidden = previous === initial;
-  el("undo-edit").onclick = () => {
-    input.value = restoreProtectedText(initial, part.protected);
-    error.hidden = true;
-    input.focus();
-  };
-  el<HTMLFormElement>("editor-form").onsubmit = event => {
-    event.preventDefault();
-    try {
-      const next = editedTranslation(part, input.value);
-      if (next === initial) drafts.delete(index);
-      else drafts.set(index, initial);
-      completed.set(index, next);
-      rows[index].toggleAttribute("data-edited", next !== initial);
-      outputs[index].textContent = displayText(part, next);
-      if (part.cue) player.update(index, part, next, bilingual);
-      editor.close();
-    } catch (e) {
-      error.textContent = e instanceof FileError ? e.message : "暂时无法保存修改。";
-      error.hidden = false;
-      input.focus();
-    }
-  };
-  editor.showModal();
-  input.setSelectionRange(input.value.length, input.value.length);
-});
-el("cancel-edit").onclick = () => editor.close();
-editor.onclose = () => {
-  if (editor.open) return;
-  el<HTMLFormElement>("editor-form").reset();
-  el("edit-source").textContent = "";
-  el<HTMLFormElement>("editor-form").onsubmit = null;
-  el("undo-edit").onclick = null;
-};
 
 function stop() {
   const old = current;
   current = undefined;
+  replacement = undefined;
+  article.removeAttribute("data-revising");
   old?.close();
-  for (const row of article.querySelectorAll<HTMLElement>('[data-state="preview"]')) {
-    outputs[Number(row.dataset.index)].textContent = "";
-    delete row.dataset.state;
-  }
+  view.discardPreviews();
   render();
 }
 
 function updatePlayer() {
-  if (!file) return;
+  if (!file || !player.attached) return;
   for (const [i, part] of file.passages.entries()) {
-    if (!part.cue) continue;
-    rows[i].querySelector("button")!.disabled = !player.attached;
-    player.update(i, part, completed.get(i), bilingual);
+    if (part.cue) player.update(i, part, display.sourceOnly ? undefined : completed.get(i), display.bilingual);
   }
+}
+
+function resetMedia() {
+  el("caption-panel").hidePopover();
+  player.reset();
+  view.setSeekable(false);
   render();
 }
 
-async function confirmReplacement(settingsChanged = false) {
-  if (warning.open) return false;
-  el("replace-title").textContent = settingsChanged ? "按新设置重新翻译？" : "换一份文件？";
-  el("replace-note").textContent = settingsChanged
-    ? "语言、术语或模型有变化。重新翻译会替换已有译文。"
-    : "当前翻译会停止。尚未下载的译文会丢失。";
-  el("confirm").textContent = settingsChanged ? "重新翻译" : "换文件";
-  // Resolve on the gesture. A queued "close" from a previous dialog must not
-  // resolve a second request when a user immediately picks another file.
-  return new Promise<boolean>(resolve => {
-    warning.oncancel = () => resolve(false);
-    warning.querySelector("form")!.onsubmit = event => {
-      event.preventDefault();
-      const replace = (event.submitter as HTMLButtonElement)?.value === "replace";
-      warning.close();
-      resolve(replace);
-    };
-    warning.showModal();
-  });
-}
-
-async function load(next: File) {
-  if (warning.open || editor.open) return;
-  if ((current || completed.size) && !await confirmReplacement()) return;
+async function load(next: File, reopen?: SavedBook, clip?: File) {
+  if (!reopen) shelf.cancelOpen();
+  if (editor.dialog.open) { el("edit-text").focus(); return; }
+  if (reviewOpen() || picker.warning || shelf.busy || output.busy) return;
+  if ((current || completed.size && !shelf.saved) && !await picker.confirm()) return;
+  if (reopen && !reopen.book) return;
+  if (file && shelf.book) spot.remember();
   stop();
   opening?.abort();
   const controller = opening = new AbortController();
+  let mounted = false;
   error();
   el("welcome").hidden = true;
   el("opening").hidden = false;
-  el("opening").textContent = "正在读取文件…";
+  el("opening").textContent = "读取中…";
   render();
   try {
+    if (reopen && !file) showSavedPage(reopen, view, spot);
     const result = await openFile(next, controller.signal, (page, total) => {
       if (opening === controller) el("opening").textContent = `读取 PDF · ${page} / ${total} 页`;
     });
-    if (opening !== controller) return;
+    if (opening !== controller) { result.pdf?.close(); return; }
+    if (reopen) performance.mark("folio.reader.parsed");
+    const saved = reopen ?? await shelf.match(next);
+    if (opening !== controller) { result.pdf?.close(); return; }
     player.reset();
+    proof.close();
     file = result;
     count = result.passages.filter(part => part.input).length;
     name = next.name;
     completed.clear();
-    failed.clear();
     attempted = false;
     revision = undefined;
     firstMs = undefined;
-    el("filename").textContent = name;
-    el("filename").hidden = el("change-file").hidden = main.hidden = false;
+    display.reset();
+    tools.open(name);
+    el("reading").inert = false;
+    polish = review = false;
     buildRows(result);
-    window.scrollTo(0, 0);
+    proof.open(result, spot.savedPosition(saved?.book)?.index);
+    if (reopen) performance.mark("folio.reader.mounted");
+    shelf.attach(next, saved);
+    if (saved?.book) {
+      polish = !!saved.book.polish;
+      review = !!saved.book.review;
+      revision = saved.book.revision;
+      if (saved.book.target) target = saved.book.target;
+      await restoreLines(saved, result, view, completed, editor.originals, controller.signal);
+      if (opening !== controller) return;
+      attempted = !!completed.size;
+    }
+    mounted = true;
   } catch (e) {
     if (opening !== controller) return;
     error(e instanceof FileError ? e.message : "文件读取失败，请换一份文件再试。");
@@ -271,111 +213,141 @@ async function load(next: File) {
       opening = undefined;
       el("opening").hidden = true;
       el("welcome").hidden = !!file;
+      el("reading").hidden = !file;
+      el("reading").inert = false;
+      if (!attempted && file) void refreshTarget();
       render();
+      if (mounted) {
+        picker.clear();
+        if (clip) pairClip(clip);
+        spot.resume(shelf.book);
+      }
     }
   }
 }
 
-async function translate() {
-  if (!file || opening || current || count === completed.size) return;
+async function translate(refine = false, only?: number) {
+  if (only !== undefined && !failed.has(only)) return;
+  if (!file || opening || output.busy || reviewOpen() || current || (!refine && count === completed.size)) return;
   const doc = file;
   const began = performance.now();
   const subtitle = doc.format === "srt" || doc.format === "vtt";
   const session = current = new ReadingSession(subtitle ? FILE_PORT + ":subtitle" : FILE_PORT);
-  error();
+  if (only === undefined) error();
   render();
   try {
     const preferences = await session.ready;
     if (current !== session) return;
-    if (revision && revision !== preferences.revision && completed.size) {
-      if (!await confirmReplacement(true) || current !== session) return;
-      completed.clear();
+    if (refine && !preferences.useContext) { error("请更新本地程序"); return; }
+    const replacing = refine || !!(revision && revision !== preferences.revision && completed.size);
+    if (replacing) {
+      if (only !== undefined) { error("设置已变，请从顶部重试全文"); return; }
+      const sameLanguage = target === preferences.target;
+      const edits = !editor.originals.size ? "none" : sameLanguage ? "keep" : "replace";
+      if (edits === "keep" && editor.originals.size === count) { error("所有段落都已校对"); return; }
+      if (editor.dialog.open || !await picker.confirm(true, refine, edits) || current !== session) return;
+      const draft = replacement = new FileRevision(completed,editor.originals,sameLanguage);
+      article.setAttribute("data-revising", "");
+      render();
+      await draft.translate(doc,session,refine,view.visible,()=>current===session,scheduleRender);
+      if (current !== session) return;
+      if (draft.completed.size !== count) { error("部分段落未译出，已保留原稿"); return; }
+      nav.pin(() => draft.apply(view,preferences.target,completed,editor.originals));
+      terms.reset();
+      if (!sameLanguage) unsavedEdits = false;
       failed.clear();
-      firstMs = undefined;
-      buildRows(doc);
+      lastFailure = lastEdit = undefined;
+      firstMs = draft.firstMs;
+      polish = refine;
+      review = !!preferences.useContext;
+      target = preferences.target;
+      revision = preferences.revision;
+      shelf.replace();
       updatePlayer();
+      search.refresh();
+      return;
     }
+    review = !!preferences.useContext;
     target = preferences.target;
     revision = preferences.revision;
     attempted = true;
-    const retrySingles = failed.size > 0;
-    failed.clear();
+    const retryMath = preferences.retryMath && failed.size ? new Set(failed.keys()) : undefined;
     render();
-    await translateFile(doc, session, { completed, visible, retrySingles, current: () => current === session,
+    await translateFile(doc, session, { completed, polish, only, visible: view.visible, retryMath,
+      retrySingles: failed.size > 0, current: () => current === session,
       update(i, text, state, reason) {
         if (current !== session) return;
         const part = doc.passages[i];
-        rows[i].dataset.state = state;
-        const value = state === "failed" ? reason?.message : state === "skipped" ? "" : displayText(part, text, state === "preview");
-        const output = outputs[i];
-        output.textContent = value ?? "";
-        output.lang = state === "failed" ? "zh-CN" : target ?? "";
-        if (state === "failed") failed.add(i);
+        const value = state === "failed"
+          ? view.update(i, reason?.message ?? "未译出", state, "zh-CN")
+          : view.update(i, text, state, target ?? "");
+        if (state === "done" || state === "skipped") shelf.changed(i);
         if (value && (state === "done" || state === "preview")) firstMs ??= Math.round(performance.now() - began);
         if (state === "done") {
-          addEditAction(i);
-          if (part.cue) player.update(i, part, text, bilingual);
+          search.changed(i);
+          if (part.cue) player.update(i, part, display.sourceOnly ? undefined : text, display.bilingual);
         }
         if (state === "done" || state === "failed") scheduleRender();
       },
-    });;
-    if (current === session && failed.size) error("部分内容未译出。重试只会处理未完成的段落。");
+    });
+    if (current === session && (failed.size || only !== undefined)) {
+      const reasons = new Set(failed.values());
+      nav.pin(() => error(reasons.size > 1 ? "部分内容未译出" : reasons.values().next().value));
+    }
   } catch (e) {
-    if (current === session) error(pageError(publicError(e)).message + "。请检查连接后继续。");
+    if (current === session) error(pageError(publicError(e)).message + (replacement ? " 已保留原稿。" : ""));
   } finally {
     if (current === session) stop();
   }
 }
 
-function download() {
-  if (!file || completed.size !== count) return;
-  try {
-    const data = exportFile(file, completed, bilingual);
-    const blob = new Blob([data], { type: file.format === "vtt" ? "text/vtt;charset=utf-8" : "text/plain;charset=utf-8" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = `${name.replace(/\.[^.]+$/u, "")}.${bilingual ? "双语" : target ?? "译文"}.${file.format}`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 30_000);
-  } catch (e) { error(e instanceof FileError ? e.message : "下载失败，请重试。"); }
+async function download(partial = false, textOnly = false) {
+  if (reviewOpen() || output.busy || opening || replacement || !file || !completed.size || (!partial && completed.size !== count)) return;
+  if (editor.dialog.open) { el("edit-text").focus(); return; }
+  const edited = unsavedEdits;
+  unsavedEdits = false;
+  if (!await output.write({file, translations: completed, bilingual: display.bilingual, partial, textOnly, name, target})) unsavedEdits ||= edited;
 }
 
-for (const id of ["choose", "change-file"]) el(id).onclick = () => pick.click();
-pick.onchange = () => { const f = pick.files?.[0]; pick.value = ""; if (f) void load(f); };
-el("reader-options").onclick = () => void chrome.runtime.openOptionsPage();
-el("bilingual").onclick = () => { bilingual = !bilingual; updatePlayer(); };
-start.onclick = () => current ? stop() : void translate();
-save.onclick = download;
-el("pair").onclick = () => media.click();
-media.onchange = () => {
-  const clip = media.files?.[0];
-  media.value = "";
-  if (!clip || !file) return;
+el("polish-file").onclick = () => void translate(true);
+el("edits").onclick = () => { lastEdit = nav.jump(editor.originals.keys(), lastEdit); };
+el("next-failed").onclick = () => { lastFailure = nav.jump(failed.keys(), lastFailure); };
+tools.start.onclick = () => current ? stop() : void translate();
+tools.save.onclick = () => void download();
+el("download-text").onclick = () => void download(completed.size !== count, true);
+el("download-partial").onclick = () => download(true);
+function pairClip(clip: File) {
+  if (!file || !["srt", "vtt"].includes(file.format)) return;
   error();
   player.open(clip, file.passages);
+  view.setSeekable(true);
+  nav.setFollowing(true);
   updatePlayer();
-};
-el("remove-media").onclick = () => { player.reset(); error(); updatePlayer(); };
+  render();
+}
+el("remove-media").onclick = () => { resetMedia(); error(); };
 video.onerror = () => {
   if (!player.attached) return;
-  player.reset();
-  updatePlayer();
-  error("浏览器无法播放这个视频，请检查视频格式。字幕仍可单独翻译。");
+  resetMedia();
+  error("无法播放，请检查视频格式");
 };
-document.addEventListener("dragover", event => {
-  if (!event.dataTransfer?.types.includes("Files")) return;
+window.addEventListener("beforeunload", event => {
+  if (!terms.busy && !output.busy && !editor.dirty() && !shelf.saving && (!unsavedEdits || shelf.saved)) return;
   event.preventDefault();
-  document.body.classList.add("dragging");
+  event.returnValue = true;
 });
-document.addEventListener("dragleave", event => { if (!event.relatedTarget) document.body.classList.remove("dragging"); });
-document.addEventListener("drop", event => {
-  event.preventDefault();
-  document.body.classList.remove("dragging");
-  const f = event.dataTransfer?.files[0];
-  if (f) void load(f);
+window.addEventListener("pagehide", event => {
+  stop();
+  player.reset();
+  opening?.abort();
+  output.abort();
+  if (!event.persisted) proof.close();
 });
-window.addEventListener("pagehide", () => { stop(); player.reset(); opening?.abort(); });
-void readDisplayMode().then(mode => { if (!file) bilingual = mode !== "translation-only"; }).catch(() => {});
-void chrome.runtime.sendMessage({ type: "reader.status" }).then(reply => {
-  if (reply?.ok && !current && !attempted) { target = reply.result.target; render(); }
-}).catch(() => {});
+void shelf.initialize();
+async function refreshTarget() {
+  if (current || attempted || opening) return;
+  const reply = await chrome.runtime.sendMessage({ type: "reader.status" }).catch(() => undefined);
+  if (reply?.ok && !current && !attempted && !opening) { target = reply.result.target; render(); }
+}
+window.addEventListener("focus", refreshTarget);
+void refreshTarget();

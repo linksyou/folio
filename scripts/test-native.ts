@@ -85,13 +85,15 @@ try {
   const incoming = nextRequest();
   const first = send(command);
   const request = await incoming;
-  assert.equal(request.source, command.blocks[0].text);
+  assert.equal(request.source, 'Use [0] in this paragraph.');
   delta(request.response, '译文 ');
   await waitProgress(first.id, () => true);
   const unchanged = status(await send({ type: 'settings.save', settings: { ...settings, chatgptModel: 'unused-model' } }).reply);
   assert.equal(unchanged.settingsRevision, initial.settingsRevision);
-  delta(request.response, '⟪FOLIO:0⟫');
+  delta(request.response, '[0');
+  delta(request.response, ']');
   await waitProgress(first.id, value => value.translations[0].text.includes('⟪FOLIO:0⟫'));
+  assert(!progress.some(value => value.translations[0].text.includes('[')));
   delta(request.response, '。', true);
   const result = await first.reply;
   assert(result.ok);
@@ -100,7 +102,12 @@ try {
 
   const invalidIncoming = nextRequest();
   const invalid = send({ ...command, jobId: 'invalid' });
-  delta((await invalidIncoming).response, 'Dropped marker', true);
+  const corrupt = await invalidIncoming;
+  const repair = nextRequest();
+  delta(corrupt.response, 'Dropped marker', true);
+  const retry = await repair;
+  assert.equal(retry.source, command.blocks[0].text);
+  delta(retry.response, 'Still missing marker', true);
   const invalidReply = await invalid.reply;
   assert(!invalidReply.ok && invalidReply.error.code === 'INVALID_RESPONSE');
   console.log('PASS native rejects missing protected marker');
@@ -114,7 +121,7 @@ try {
   assert.notEqual(changed.settingsRevision, initial.settingsRevision);
   const cancelledReply = await cancelled.reply;
   assert(!cancelledReply.ok && cancelledReply.error.code === 'CANCELLED');
-  delta(cancelledRequest.response, '⟪FOLIO:0⟫ late', true);
+  delta(cancelledRequest.response, '[0] late', true);
   await send({ type: 'status' }).reply;
   assert(!progress.filter(value => value.id === cancelled.id).some(value => value.translations[0].text.includes('late')));
   console.log('PASS active settings change cancels native stream and suppresses late output');

@@ -4,9 +4,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { normalizeGlossary, matchingTerms } from "../src/shared/glossary.js";
-import { checkTranslation, instructions } from "../src/host/translation-quality.js";
+import { translationPrompt } from "../src/host/translation-prompt.js";
+import { checkTranslation } from "../src/host/translation-quality.js";
 import { SettingsStore, type Settings } from "../src/host/settings.js";
 import { validateCommand } from "../src/shared/validation.js";
+
+const instructions = (...args: Parameters<typeof translationPrompt>) => translationPrompt(...args).prompt;
 
 const settings: Settings = { provider: "custom", customModel: "fixture", chatgptModel: "", customBaseUrl: "http://127.0.0.1:7777/v1",
   revision: "one", apiKey: "", targetLanguage: "zh-CN", glossary: "C++=C++\ncache miss=缓存未命中\nAPI=接口\n天光=日光" };
@@ -26,19 +29,24 @@ test("only matched terms reach the prompt and synthetic markers are absent from 
   const masked = instructions(settings, false, [{ id: "1", text: "See ⟪FOLIO:10⟫ first." }], "document");
   assert(masked.includes("⟪FOLIO:") && masked.includes("JSON") && masked.includes("document"));
   const spoken = instructions(settings, true, [{ id: "2", text: "Look up!" }], "subtitle");
-  assert(spoken.includes("subtitles") && !spoken.includes("JSON"));
+  assert(spoken.includes("只输出简体中文译文") && spoken.includes("语气") && !spoken.includes("JSON"));
+  const english = instructions({...settings, targetLanguage:"en"}, true, [{id:"2", text:"抬头。"}], "subtitle");
+  assert(english.includes("subtitles") && !english.includes("简体中文") && !english.includes("JSON"));
+  const dialogue = instructions(settings, false, [{id:"1",text:"Look."},{id:"2",text:"I know."}], "subtitle");
+  assert(dialogue.includes("subtitles") && dialogue.includes("JSON"));
 });
 
-test("language-specific guidance is local to matching contexts and respects custom Git terminology", () => {
-  const prompt = (text: string, preferences = settings) => instructions(preferences, true, [{ id: "1", text }], "subtitle");
-  assert(prompt("Apply a squash merge in Git.").includes("Squashing"));
-  assert(!prompt("Serve the squash.").includes("Squashing"));
-  assert(!prompt("Squash these commits.", { ...settings, glossary: "commits=提交记录" }).includes("Squashing"));
-  assert(prompt("払ったつもりです。").includes("时态"));
-  assert(!prompt("払うつもりです。").includes("时态"));
-  assert(prompt("I'd have helped, too.").includes("我也会"));
-  assert(!prompt("I'd have helped, too.", { ...settings, targetLanguage: "en" }).includes("我也会"));
-  assert(!prompt("I'd have chosen this one.").includes("我也会"));
+test("the system prefix depends on the task, never on matching a benchmark sentence", () => {
+  for (const kind of ["subtitle", "document", undefined] as const) {
+    const prompt = (text: string) => instructions(settings, true, [{ id: "1", text }], kind);
+    for (const text of ["Apply a squash merge in Git.", "払ったつもりです。", "I'd have helped, too.",
+      "Never give up without trying.", "They were telling me!", "New text."]) {
+      assert.equal(prompt(text), prompt("Ordinary prose."));
+    }
+  }
+  checkTranslation("A 50% share", "一半的份额", "zh-CN");
+  checkTranslation("A 50% share", "百分之五十的份额", "zh-CN");
+  checkTranslation("Up by 2.50%", "增长了 2.5%", "zh-CN");
 });
 
 test("revisions change with glossary edits but old clients do not erase terms", async () => {
@@ -78,4 +86,50 @@ test("check verifiable mistakes without treating identical technical labels as f
   const text = "We reached the lake just before the sun rose.";
   assert.throws(() => checkTranslation(text, text, "zh-CN"), { code: "UNTRANSLATED" });
   checkTranslation(text, text, "en");
+});
+
+test("concurrent language changes do not copy or overwrite another browser's credentials, glossary or draft", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "folio-language-"));
+  try {
+    const first = new SettingsStore(dir);
+    const second = new SettingsStore(dir);
+    const initial = await first.save({ ...settings, apiKey: "not-a-real-key" });
+    await Promise.all([first.setLanguage("de"), second.save({ ...settings, apiKey: undefined,
+      targetLanguage: undefined, customModel: "revised", glossary:"pier=栈桥" })]);
+    const result = await first.read();
+    assert.equal(result.targetLanguage, "de");
+    assert.equal(result.apiKey, "not-a-real-key");
+    assert.equal(result.customModel, "revised");
+    assert.equal(result.glossary, "pier=栈桥");
+    assert.notEqual(result.revision, initial.revision);
+    assert.equal((await second.setLanguage("de")).revision, result.revision);
+    for (const value of ["", "constructor", "/tmp", false, undefined]) {
+      assert.throws(() => validateCommand({ type: "settings.language", targetLanguage: value }), { code: "INVALID_REQUEST" });
+    }
+    validateCommand({ type: "settings.language", targetLanguage: "fr" });
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("percentage changes and omissions block commit, equivalent fractions do not", () => {
+  const check = (before: string, after: string) => checkTranslation(before, after, "zh-CN");
+  for (const [from, to] of [["5% and 5%", "仅 5%"], ["50%", "只有百分之四十"], ["25%", "一半"],
+    ["3.5%", "大约"], ["10%", "10% 和 30%"], ["−50%", "50%"]]) {
+    assert.throws(() => check(from, to), { code: "VALUE_CHANGED" });
+  }
+  for (const [from, to] of [["50% and 25%", "一半和四分之一"], ["12.5%", "百分之十二点五"],
+    ["From 20-50%", "从 20 到 50%"], ["75 percent", "3/4"], ["25,5 %", "百分之25.5"]]) check(from, to);
+});
+
+test("a reader's second pass changes only the editing task, never the source or glossary", () => {
+  for (const text of ["His note.", "He asked for a cache refresh when the first request timed out, but nobody answered."]) {
+    const blocks = [{ id: "1", text }];
+    const context = { genre: "technical" as const, heading: "Operations", previous: ["The site was unreachable."] };
+    const first = translationPrompt(settings, true, blocks, "document", context);
+    const revised = translationPrompt(settings, true, blocks, "document", { ...context, polish: true });
+    assert.equal(first.input, revised.input);
+    assert(!first.prompt.includes("译审"));
+    assert(revised.prompt.includes("译审"));
+    assert(!revised.prompt.includes(context.heading));
+    assert.equal(revised.prompt.includes("缓存"), first.prompt.includes("缓存"));
+  }
 });

@@ -1,14 +1,21 @@
+import type { TranslationContext } from "../shared/translation-context.js";
 import { AppError } from "../shared/errors.js";
 import type { TargetLanguage } from "../shared/languages.js";
 import type { PublicError, TextBlock, Translation, TranslationPriority } from "../shared/protocol.js";
 
+export const QUICK_PORT = "folio:selection";
 export const FILE_PORT = "folio:file";
 export interface ReadingPreferences {
+  workers?: number;
+  useContext?: boolean;
+  individual?: boolean;
+  retryMath?: boolean;
+  quickEpoch?: string;
   target: TargetLanguage;
   revision: string;
 }
 export type ReadingRequest =
-  | { type: "translate"; id: string; blocks: TextBlock[]; priority: TranslationPriority }
+  | { type: "translate"; context?: TranslationContext; id: string; blocks: TextBlock[]; priority: TranslationPriority }
   | { type: "cancel"; id: string };
 export type ReadingReply =
   | { type: "ready"; preferences: ReadingPreferences }
@@ -55,8 +62,8 @@ export class ReadingSession {
   }
 
   async translate(blocks: TextBlock[], priority: TranslationPriority,
-    progress?: Pending["progress"], signal?: AbortSignal): Promise<Translation[]> {
-    await this.ready;
+    progress?: Pending["progress"], signal?: AbortSignal, context?: TranslationContext): Promise<Translation[]> {
+    const { useContext } = await this.ready;
     if (this.closed || signal?.aborted) throw new AppError("CANCELLED", "翻译已停止。");
     const id = String(++this.next);
     return new Promise((resolve, reject) => {
@@ -72,7 +79,7 @@ export class ReadingSession {
       };
       this.pending.set(id, { progress, finish });
       signal?.addEventListener("abort", cancel, { once: true });
-      this.send({ type: "translate", id, blocks, priority });
+      this.send({ type: "translate", id, blocks, priority, ...(useContext && context ? { context } : {}) });
     });
   }
 

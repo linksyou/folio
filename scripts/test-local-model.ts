@@ -1,5 +1,6 @@
 /** Live local inference using a temporary Chrome profile, real Native Messaging and synthetic material. */
 import assert from "node:assert/strict";
+import { tmpdir } from "node:os";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { launchInstalled } from "./isolated-host.js";
@@ -16,7 +17,7 @@ const output = resolve("test-results/local-model");
 await mkdir(output, { recursive: true });
 
 async function run(dist: string, baseline: boolean) {
-  const dir = await mkdtemp(resolve("test-results/inference-"));
+  const dir = await mkdtemp(resolve(tmpdir(), "folio-inference-"));
   const variant = baseline ? "baseline" : "candidate";
   const ctx = await launchInstalled(dir, dist).catch(async error => {
     await rm(dir, { recursive: true, force: true });
@@ -56,7 +57,7 @@ async function run(dist: string, baseline: boolean) {
         await popup.reload();
       }
       await popup.waitForFunction(model => document.querySelector("#connection-summary")?.textContent?.includes(model), model);
-      await popup.waitForFunction(() => document.querySelector("#start")?.textContent === "翻译正文");
+      await popup.waitForFunction(() => ["翻译此页","翻译正文"].includes(document.querySelector("#start")?.textContent?.trim() ?? ""));
       // A heading is useful, but recording only the first visible node can
       // hide regressions in the first paragraph a reader wants to read.
       const paragraph = await web.evaluateHandle(() => {
@@ -129,7 +130,8 @@ async function run(dist: string, baseline: boolean) {
       const dataOut = await readFile(await (await download).path(), "utf8");
       if (format === "vtt") assert.deepEqual(dataOut.match(/.*-->.*\n/gu), vtt.match(/.*-->.*\n/gu));
       assert(/\p{Script=Han}/u.test(dataOut));
-      details[format] = { stats: await reader.locator("#file-progress").innerText(), data: dataOut };
+      details[format] = { stats: await reader.locator("#file-progress").innerText(),
+        timing: await reader.locator("#file-progress").getAttribute("title"), data: dataOut };
       console.log(format, await reader.locator("#file-progress").innerText());
     }
     await reader.close();
@@ -166,5 +168,5 @@ async function run(dist: string, baseline: boolean) {
 const base = process.env.FOLIO_TEST_BASE_DIST;
 const reverse = process.env.FOLIO_MODEL_REVERSE === "1";
 if (base && !reverse) await run(base, true);
-await run("dist", false);
+await run(process.env.FOLIO_CANDIDATE_DIST ?? "dist", false);
 if (base && reverse) await run(base, true);

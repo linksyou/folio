@@ -25,7 +25,7 @@ try {
       outdir: "test-results", bundle: true, write: false, format: "iife", platform: "browser", target: "chrome120" });
     return result.outputFiles.map(file => file.text).join("\n");
   }));
-  const browser = await chromium.launch({ channel: process.env.FOLIO_BROWSER_CHANNEL || undefined });
+  const browser = await chromium.launch({ executablePath: process.env.FOLIO_BROWSER_EXECUTABLE, channel: process.env.FOLIO_BROWSER_CHANNEL || undefined });
   try {
     for (let i = 0; i < rounds; i++) {
       for (const scenario of longOnly ? ["long"] : ["static", "scroll", "long"]) {

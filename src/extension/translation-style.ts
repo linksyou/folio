@@ -1,27 +1,38 @@
 /** Local presentation preferences. They never enter prompts or translation cache keys. */
 export const STYLE_STORAGE_KEY = "translationAppearance";
 export const STYLE_PRESETS = {
-  border: "侧边线",
-  background: "淡色背景",
+  border: "旁线",
+  background: "底纹",
   underline: "下划线",
-  plain: "纯文本",
+  plain: "纯文字",
 } as const;
 export const FONT_SCALES = [0.9, 1, 1.1, 1.25] as const;
 export const DEFAULT_TRANSLATION_COLORS = {
-  light: { textColor: "#214779", backgroundColor: "#eef4ff" },
-  dark: { textColor: "#bfd6ff", backgroundColor: "#212f46" },
+  light: { textColor: "#26221e", backgroundColor: "#f7e8dc" },
+  dark: { textColor: "#eee9df", backgroundColor: "#3c2b24" },
 } as const;
 
+/** Preset inks follow the theme. A manually selected color stays literal. */
+export const INKS = {
+  vermilion: {label:"朱红",light:"#ac381f",dark:"#f88f70"},
+  pine: {label:"松绿",light:"#13665e",dark:"#94dfc8"},
+  slate: {label:"青灰",light:"#3e6865",dark:"#b1d5d0"},
+  blue: {label:"石青",light:"#486494",dark:"#b5cffb"},
+  plum: {label:"藕紫",light:"#7e5378",dark:"#e7badc"},
+} as const;
 export interface TranslationStyle {
+  ink?: keyof typeof INKS;
   preset: keyof typeof STYLE_PRESETS;
   fontScale: typeof FONT_SCALES[number];
+  family?: "song" | "sans";
+  leading?: number;
   /** Omitted colors follow the preset and the light/dark theme. */
   textColor?: string;
   backgroundColor?: string;
 }
 
 export const DEFAULT_TRANSLATION_STYLE: Readonly<TranslationStyle> = {
-  preset: "plain", fontScale: 1,
+  preset: "border", fontScale: 1,
 };
 
 export function normalizeHexColor(value: unknown): string | undefined {
@@ -33,12 +44,18 @@ export function normalizeTranslationStyle(value: unknown): TranslationStyle {
   if (!value || typeof value !== "object" || Array.isArray(value)) return { ...DEFAULT_TRANSLATION_STYLE };
   const input = value as Record<string, unknown>;
   const textColor = normalizeHexColor(input.textColor);
+  const ink = !textColor && typeof input.ink === "string" && Object.hasOwn(INKS,input.ink)
+    ? input.ink as keyof typeof INKS : undefined;
   const backgroundColor = normalizeHexColor(input.backgroundColor);
   return {
     preset: typeof input.preset === "string" && Object.hasOwn(STYLE_PRESETS, input.preset)
       ? input.preset as TranslationStyle["preset"] : DEFAULT_TRANSLATION_STYLE.preset,
     fontScale: FONT_SCALES.includes(input.fontScale as TranslationStyle["fontScale"])
       ? input.fontScale as TranslationStyle["fontScale"] : DEFAULT_TRANSLATION_STYLE.fontScale,
+    ...(input.family === "song" || input.family === "sans" ? {family: input.family} : {}),
+    ...(typeof input.leading === "number" && Number.isFinite(input.leading)
+      ? { leading: Math.round(Math.min(2.2, Math.max(1.4, input.leading)) * 20) / 20 } : {}),
+    ...(ink && {ink}),
     ...(textColor ? { textColor } : {}),
     ...(backgroundColor ? { backgroundColor } : {}),
   };
@@ -50,16 +67,20 @@ export function translationStyleCss(
   selector = '.folio-translation[data-folio="translation"]',
 ): string {
   const style = normalizeTranslationStyle(value);
+  const tones = style.ink ? INKS[style.ink] : undefined;
+  const family = style.family === "song" ? '"Songti SC", STSong, "Noto Serif CJK SC", SimSun, serif'
+    : style.family === "sans" ? 'system-ui, "PingFang SC", "Microsoft YaHei", sans-serif' : "";
   const decoration: Record<TranslationStyle["preset"], string> = {
-    border: "padding-inline-start: .7em; border-inline-start: 2px solid var(--folio-accent);",
+    border: "padding-inline-start: .7em; border-inline-start: 1.5px solid var(--folio-accent); color: inherit;",
     background: "padding: .55em .75em; border-radius: .4em; background-color: var(--folio-background);",
     underline: "text-decoration: underline; text-decoration-color: var(--folio-accent); text-decoration-thickness: 1px; text-underline-offset: .22em;",
-    plain: "color: inherit;",
+    plain: "color: inherit; color: color-mix(in srgb, currentColor 57%, var(--folio-ink));",
   };
   return `
     ${selector} {
-      --folio-accent: #7299de;
-      --folio-text: ${style.textColor ?? DEFAULT_TRANSLATION_COLORS.light.textColor};
+      --folio-accent: #cc725d;
+      --folio-ink: #905441;
+      --folio-text: ${style.textColor ?? tones?.light ?? DEFAULT_TRANSLATION_COLORS.light.textColor};
       --folio-background: ${style.backgroundColor ?? DEFAULT_TRANSLATION_COLORS.light.backgroundColor};
       box-sizing: border-box;
       display: block;
@@ -71,19 +92,38 @@ export function translationStyleCss(
       color: var(--folio-text);
       font: inherit;
       font-size: ${Math.round(style.fontScale * 100)}%;
-      line-height: inherit;
+      ${family ? `font-family: ${family};` : ""}
+      line-height: ${style.leading ?? 1.65};
       text-decoration: none;
+      text-autospace: normal;
+      line-break: auto;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
       ${decoration[style.preset]}
       ${style.backgroundColor ? "background-color: var(--folio-background); padding: .55em .75em; border-radius: .4em;" : ""}
-      ${style.textColor ? "color: var(--folio-text);" : ""}
+      ${style.textColor || style.ink || style.backgroundColor ? "color: var(--folio-text);" : ""}
     }
-    ${selector}[aria-busy="true"] { opacity: .8; }
+    ${selector}[aria-busy="true"] { opacity: .88; }
+    :where(h1,h2,h3,[role=heading]) > ${selector}:not([data-folio-single]) {
+      font-size: ${Math.round(style.fontScale * 84)}%;
+      font-weight: 500;
+      margin-block: .15em 0;
+      line-height: 1.4;
+      text-wrap: balance;
+    }
+    ${selector} :where(a[href]) {
+      text-underline-offset: .18em;
+      text-decoration-thickness: 1px;
+    }
+    ${style.preset === "border" && !style.backgroundColor
+      ? `:where(h1,h2,h3,[role=heading]) > ${selector}, ${selector}[data-folio-single] { border: 0; padding: 0; }` : ""}
+    ${(style.preset === "plain" || style.preset === "border") && !style.ink && !style.textColor && !style.backgroundColor
+      ? `${selector}[data-folio-single] { color: inherit; margin-block: 0; }` : ""}
     @media (prefers-color-scheme: dark) {
       ${selector} {
-        --folio-accent: #88acec;
-        --folio-text: ${style.textColor ?? DEFAULT_TRANSLATION_COLORS.dark.textColor};
+        --folio-accent: #e59278;
+        --folio-ink: #e1b5a8;
+        --folio-text: ${style.textColor ?? tones?.dark ?? DEFAULT_TRANSLATION_COLORS.dark.textColor};
         --folio-background: ${style.backgroundColor ?? DEFAULT_TRANSLATION_COLORS.dark.backgroundColor};
       }
     }

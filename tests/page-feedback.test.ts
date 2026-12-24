@@ -10,7 +10,7 @@ test("partial failure offers one-paragraph retry, never regeneration", () => {
   const view = pageFeedback(state({ status: "partial", completed: 3, failed: 1,
     error: { code: "NETWORK_ERROR", message: "secret api key" } }));
   assert.equal(view.primary, "retry");
-  assert.equal(view.label, "重试失败的 1 段");
+  assert.equal(view.label, "重试 1 段");
   assert.match(view.message, /3 \/ 4 段.*1 段失败.*网络连接失败/);
   assert(!view.message.includes("secret"));
 });
@@ -26,7 +26,7 @@ for (const code of ["AUTH_EXPIRED", "AUTH_REQUIRED", "CONFIG_REQUIRED", "HOST_UN
       skipped: 1, continuing: false, error: pageError({ code }) }));
     assert.equal(view.primary, "settings");
     assert.equal(view.remaining, 2);
-    assert.equal(view.retryLabel, "继续未完成的 2 段");
+    assert.equal(view.retryLabel, "继续翻译 2 段");
     assert.match(view.progress, /1 段无需翻译.*1 段失败.*1 段未完成/);
     assert.equal(view.stoppable, false);
   });
@@ -38,7 +38,7 @@ test("stop and restore have separate meanings; skipped paragraphs never need ret
   assert.equal(skipped.remaining, 0);
   assert.equal(skipped.primary, "stop");
   const stopped = pageFeedback(state({ status: "stopped", completed: 2, skipped: 1 }));
-  assert.equal(stopped.label, "继续未完成的 1 段");
+  assert.equal(stopped.label, "继续翻译 1 段");
   assert.equal(stopped.stoppable, false);
 });
 test("unknown error codes and arbitrary server messages never cross the display boundary", () => {

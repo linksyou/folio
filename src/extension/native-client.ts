@@ -81,6 +81,13 @@ export class NativeClient {
     });
   }
 
+  disconnect(): void {
+    clearTimeout(this.idleTimer);
+    const port = this.port;
+    this.failAll();
+    port?.disconnect();
+  }
+
   private failAll(): void {
     this.port = undefined;
     for (const pending of this.pending.values()) {

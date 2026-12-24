@@ -37,9 +37,9 @@ test("EPUB keeps parent prose, code, breaks and chapter order. Word keeps tabs, 
     const book = epubFile(zipSync(archive));
     assert.equal(book.passages[0].heading, true);
     assert.equal(book.passages[1].label, "第 2 章");
-    assert.equal(book.passages[1].input, "First run ⟪FOLIO:0⟫ now.");
+    assert.equal(book.passages[1].input, "First ⟪FOLIO:0⟫run⟪FOLIO:1⟫ ⟪FOLIO:2⟫ now.");
     assert.deepEqual(book.passages.slice(2).map(p => p.input), ["Next","Step","Last.",""]);
-    const result = exportFile(book, new Map(book.passages.map((p,i) => [i, p.input.replace("First run", "请执行")])), false);
+    const result = exportFile(book, new Map(book.passages.map((p,i) => [i, p.input.replace("First ", "请").replace("run", "执行")])), false);
     assert(result.includes("请执行 secret() now."));
     assert(result.endsWith("const doNotSend = 1;\nreturn doNotSend;"));
     assert(!result.includes("ignore"));
@@ -88,7 +88,7 @@ test("Markdown leaves code fences and metadata untouched, masks URLs and inline 
 test("Markdown link, list and emphasis boundaries are valid in both languages", () => {
   const doc = markdownFile("- [Map](keep-local)\n- **Hello**\n- `echo` works\n");
   const results = new Map(doc.passages.map((p,i) => [i, p.input.replace("Map", "地图").replace("Hello", "你好").replace("works", "可用")]));
-  assert.equal(exportFile(doc, results, true), "- [Map](keep-local)　／　[地图](keep-local)\n- **Hello**　／　**你好**\n- `echo` works　／　`echo` 可用\n");
+  assert.equal(exportFile(doc, results, true), "- [Map](keep-local)\n\n  [地图](keep-local)\n- **Hello**\n\n  **你好**\n- `echo` works\n\n  `echo` 可用\n");
   assert.equal(exportFile(doc, results, false), "- [地图](keep-local)\n- **你好**\n- `echo` 可用\n");
 });
 
@@ -121,7 +121,7 @@ test("VTT skips NOTE, REGION and STYLE and preserves timestamps even with whites
   const raw = vtt.replace("NOTE", "STYLE\n::cue { color: white; }\n\nREGION\nid:one\n\nNOTE").replace("\n\nline-1", "\n  \nline-1");
   const doc = subtitles(raw, "vtt");
   assert.equal(doc.passages.length, 6);
-  const output = exportFile(doc, new Map(doc.passages.map((p, i) => [i, "译文 " + i])), false);
+  const output = exportFile(doc, new Map(doc.passages.map((_, i) => [i, "译文 " + i])), false);
   assert.equal(output, doc.passages.reduce((value,p,i) => value.replace(p.source, "译文 " + i), raw));
   assert.deepEqual(doc.passages[5].cue, { start: 15, end: 18 });
 });
@@ -213,4 +213,159 @@ test("lost markers fail a document batch, a connection failure stops dispatch", 
     throw new AppError("NETWORK_ERROR","failed");
   } }, run), { code: "NETWORK_ERROR" });
   assert(closed);
+});
+
+test("jumps group visible passages before continuing at the start of a book", async () => {
+  const passages = Array.from({ length: 40 }, (_, i) => "Sample paragraph number " + i);
+  const groups: string[][] = [];
+  await translateFile(plainFile(passages.join("\n")), {
+    ready: Promise.resolve({ target: "zh-CN", revision: "1" }),
+    async translate(blocks) {
+      groups.push(blocks.map(b => b.text));
+      return blocks.map(b => ({ id: b.id, text: "译 " + b.text }));
+    }, close() {},
+  }, { visible: new Set([20,21,22,23,24]), completed: new Map(), retrySingles: false, update() {} });
+  assert.deepEqual(groups.slice(0, 2), [[passages[20]], passages.slice(21,25)]);
+  assert.equal(new Set(groups.flat()).size, 40);
+  assert.equal(groups.flat().length, 40);
+  assert.equal(groups.length, 11);
+});
+
+test("balance the last two pieces at a sentence break without starting an extra request", () => {
+  const line = "We begin. We pause. We speak. We leave.";
+  assert.deepEqual(splitText(line, 32), ["We begin. We pause.", "We speak. We leave."]);
+  const longer = line + " " + line;
+  assert.deepEqual(splitText(longer, 32),
+    ["We begin. We pause. We speak.", "We leave. We begin. We pause.", "We speak. We leave."]);
+  // If only one sentence boundary fits both pieces, the midpoint rule
+  // must not pick an earlier stop and push the tail into another chunk.
+  const tail = "We begin. We pause. We speak. " + "x".repeat(27);
+  assert.deepEqual(splitText(tail, 32), ["We begin. We pause. We speak.", "x".repeat(27)]);
+  assert.deepEqual(splitText(line.replaceAll(".", ","), 32),
+    ["We begin, We pause, We speak,", "We leave,"]);
+});
+
+test("sentence stops keep precedence over trailing whitespace, closing quotes stay attached", () => {
+  assert.deepEqual(splitText("Here is a complete sentence. Next one is longer.", 39),
+    ["Here is a complete sentence.", "Next one is longer."]);
+  assert.deepEqual(splitText("他说：“我们到了。”湖水静静地拍打船舷。", 13), ["他说：“我们到了。”", "湖水静静地拍打船舷。"]);
+  assert.deepEqual(splitText("Read version 1.8.0 again. Then do it.", 30), ["Read version 1.8.0 again.", "Then do it."]);
+});
+
+test("first visible translation starts without splitting or scanning a 12,000-row book", async () => {
+  const file = plainFile(Array.from({ length: 12000 }, (_, i) => "Column " + i).join("\n"));
+  let visited = 0;
+  file.passages = new Proxy(file.passages, {
+    get(target, property, receiver) {
+      if (typeof property === "string" && /^\d+$/u.test(property)) visited++;
+      return Reflect.get(target, property, receiver);
+    },
+  });
+  let current = true;
+  await translateFile(file, {
+    ready: Promise.resolve({ target: "zh-CN", revision: "1" }),
+    async translate(blocks, priority) {
+      assert.equal(visited, 1);
+      assert.equal(priority, "visible");
+      assert.equal(blocks[0].text, "Column 11417");
+      current = false;
+      return [];
+    }, close() {},
+  }, { current: () => current, visible: new Set([11417, 11418]), completed: new Map(), retrySingles: false,
+    update() { assert.fail("cancelled"); } });
+  assert.equal(visited, 1);
+});
+
+test("a requested retry touches just that occurrence, including repeated lines", async () => {
+  const file = plainFile("Another cue\nA line\nLater\nA line\nUntranslated");
+  const completed = new Map([[2, "保留"]]);
+  const offers: string[] = [];
+  const changes: number[] = [];
+  await translateFile(file, {
+    ready: Promise.resolve({ target: "zh-CN", revision: "one", workers: 8 }),
+    async translate(blocks) {
+      offers.push(...blocks.map(b => b.text));
+      return blocks.map(b => ({ id: b.id, text: "这句" }));
+    },
+    close() {},
+  }, { visible: new Set([0,1,4]), completed, only: 3, retrySingles: true,
+    update(i) { changes.push(i); } });
+  assert.deepEqual(offers, ["A line"]);
+  assert.deepEqual(changes, [3]);
+  assert.deepEqual([...completed], [[2, "保留"], [3, "这句"]]);
+});
+
+test("duplicates discovered during and after dispatch share successes and failures without previewing the full file", async () => {
+  const file = plainFile("A line\nA line\nOther\nThird\nFourth\nFifth\nA line\nOther");
+  const completed = new Map<number, string>();
+  const seen = new Set<string>();
+  const failed: number[] = [];
+  const previewed: number[] = [];
+  await translateFile(file, {
+    ready: Promise.resolve({ target: "zh-CN", revision: "1" }),
+    async translate(blocks, _priority, preview) {
+      for (const { text } of blocks) {
+        assert(!seen.has(text));
+        seen.add(text);
+      }
+      if (blocks.some(b => b.text === "Other")) throw new AppError("INVALID_RESPONSE", "invalid");
+      const items = blocks.map(b => ({ id: b.id, text: "译 " + b.text }));
+      await Promise.resolve();
+      preview?.(items);
+      return items;
+    }, close() {},
+  }, { visible: new Set([0]), completed, retrySingles: true,
+    update(i, _, state) {
+      if (state === "failed") failed.push(i);
+      if (state === "preview") previewed.push(i);
+    } });
+  assert.equal(completed.size, 6);
+  assert.equal(seen.size, 5);
+  assert.deepEqual(failed, [2, 7]);
+  assert(!previewed.includes(1) && !previewed.includes(6));
+  assert.equal(completed.get(6), completed.get(0));
+});
+
+test("a long passage waits for its own stream, even when it sits behind a short batch", async () => {
+  const paragraphs = ["Begin", "First short", "Long page. ".repeat(300), "Short again", "End of book"];
+  const calls: string[][] = [];
+  const completed = new Map<number, string>();
+  await translateFile(plainFile(paragraphs.join("\n")), {
+    ready: Promise.resolve({ target: "zh-CN", revision: "1" }),
+    async translate(blocks) {
+      calls.push(blocks.map(b => b.text));
+      return blocks.map(b => ({ id: b.id, text: "译 " + b.text }));
+    }, close() {},
+  }, { visible: new Set(), completed, retrySingles: false, update() {} });
+  assert.equal(completed.size, 5);
+  const chunks = calls.filter(c => c.some(t => t.startsWith("Long")));
+  assert.equal(chunks.length, 3);
+  assert(chunks.every(c => c.length === 1));
+});
+
+test("long passages keep abbreviations and citations with the idea they belong to", () => {
+  const sentence = "The signal was clear.";
+  for (const beginning of ["Dr. Rao", "E.g. this", "See Fig. 1", "Some, e.g. there", "See Yu et al. here"]) {
+    const text = sentence + " " + beginning + " and further discussion.";
+    const limit = sentence.length + beginning.length + 1;
+    assert.equal(splitText(text, limit)[0], sentence, beginning);
+  }
+  const sources = [
+    "(Liu, Nakano, and García, 2014; Das and Fox, 2015)",
+    "(Sun et al. 1992)",
+    "(Neri, 1983)",
+  ];
+  for (const reference of sources) {
+    const passage = "On the final day the two groups came together in the eastern part of the forest " + reference + " with few changes.";
+    for (let x=passage.indexOf("(")+1; x<=passage.indexOf(")"); x++) {
+      const pieces = splitText(passage,x);
+      assert.equal(pieces.join(" "),passage);
+      assert(pieces.some(part=>part.includes(reference)),reference + " / " + x);
+      assert(pieces.every(part=>part.length<=x));
+    }
+  }
+  const book = "start (" + "and again, ".repeat(6000) + ") end";
+  const pieces = splitText(book,100);
+  assert(pieces.every(part=>part.length<=100));
+  assert.equal(pieces.join("").replace(/\s/g,""), book.replace(/\s/g,""));
 });

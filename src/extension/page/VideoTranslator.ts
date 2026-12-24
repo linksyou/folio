@@ -1,136 +1,33 @@
+import { observeCaptions } from "../caption-style.js";
+import { CaptionWindow } from "./CaptionWindow.js";
 import { pageError } from "../../shared/page-feedback.js";
 import { publicError } from "../../shared/errors.js";
 import type { VideoStatus } from "../../shared/protocol.js";
 import type { ReadingSession } from "../reading-channel.js";
-import { cueText } from "../files/document.js";
+import { CaptionLayer, type Line } from "./CaptionLayer.js";
+import { playerSubtitle, watchPlayer } from "./player-captions.js";
+import { CaptionBuffer } from "./CaptionBuffer.js";
+import { isAlreadyTargetLanguage } from "./language.js";
+import { LANGUAGES, type TargetLanguage } from "../../shared/languages.js";
+import { NativeCaptions, pickVideo } from "./native-captions.js";
+import { PlayerTrack } from "./player-track.js";
+import type { CaptionTimeline } from "./caption-timeline.js";
 
 type VideoSession = Pick<ReadingSession, "translate" | "close">;
-interface Line { text: string; native: boolean; start?: number; element?: Element }
-
-function textOf(cue: TextTrackCue) {
-  return "text" in cue && typeof cue.text === "string" ? cueText(cue.text) : "";
-}
-
-function subtitleNodes(video: HTMLVideoElement): Element[] {
-  const player = video.closest(".html5-video-player, .bpx-player-container, .video-js");
-  if (!player) return [];
-  return [...player.querySelectorAll(".ytp-caption-segment, .bpx-player-subtitle-panel-text, .vjs-text-track-cue")]
-    .filter(node => node.getClientRects().length && getComputedStyle(node).visibility !== "hidden"
-      && !node.closest('[aria-hidden="true"], [hidden], [data-folio-ui]'));
-}
-
-function pickVideo() {
-  let best: HTMLVideoElement | undefined, score = 0;
-  for (const video of document.querySelectorAll("video")) {
-    const r = video.getBoundingClientRect();
-    const area = Math.max(0, Math.min(innerWidth, r.right) - Math.max(0, r.left))
-      * Math.max(0, Math.min(innerHeight, r.bottom) - Math.max(0, r.top));
-    if (!area || getComputedStyle(video).visibility === "hidden") continue;
-    const value = area * (video.paused ? 1 : 4);
-    if (value > score) { best = video; score = value; }
-  }
-  return best;
-}
-
-class CaptionLayer {
-  private host = document.createElement("div");
-  private translation = document.createElement("span");
-  private original = document.createElement("span");
-  private fullscreen?: HTMLTrackElement;
-  private cue?: VTTCue;
-
-  constructor() {
-    this.host.dataset.folioUi = "captions";
-    const root = this.host.attachShadow({ mode: "open" });
-    const style = document.createElement("style");
-    style.textContent = `
-      :host{all:initial;position:fixed!important;z-index:2147483645!important;display:block;
-        transform:translate(-50%,-100%);pointer-events:none!important;text-align:center;
-        color:#fbfcff;font:500 clamp(15px,2vw,26px)/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
-      :host([hidden]),span:empty{display:none!important}
-      span{display:block;margin:2px auto;padding:.14em .52em;width:fit-content;max-width:100%;
-        box-sizing:border-box;background:rgba(12,16,22,.84);border-radius:5px;
-        text-wrap:balance;overflow-wrap:anywhere;white-space:pre-line}
-      span:first-of-type{font-size:.8em;color:#e5eaf1}
-    `;
-    root.append(style, this.original, this.translation);
-    this.host.hidden = true;
-  }
-
-  position(video: HTMLVideoElement, line: Line) {
-    const root = document.fullscreenElement ?? document.documentElement;
-    if (root === video) {
-      this.host.hidden = true;
-      this.showFullscreen(video);
-      return;
-    }
-    this.leaveFullscreen();
-    const rect = video.getBoundingClientRect();
-    if (this.host.parentNode !== root) root.append(this.host);
-    const r = line.element?.getBoundingClientRect();
-    const bottom = r?.height ? r.top - 6 : rect.bottom - Math.min(rect.height * .36, line.native ? 110 : 56);
-    this.host.style.left = `${rect.x + rect.width / 2}px`;
-    this.host.style.top = `${Math.max(rect.top + Math.min(68, rect.height / 2), bottom)}px`;
-    this.host.style.width = `${Math.min(rect.width * .94, 1000)}px`;
-    this.host.hidden = !rect.width || !rect.height || rect.bottom <= 0 || rect.top >= innerHeight
-      || !this.translation.textContent && !this.original.textContent;
-  }
-
-  // A fullscreen <video> cannot paint a sibling overlay. Add a removable,
-  // local track only in this mode. Do not change any of the player's cues.
-  private showFullscreen(video: HTMLVideoElement) {
-    const text = [this.original.textContent, this.translation.textContent].filter(Boolean)
-      .join("\n").replace(/&/gu, "&amp;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
-    if (!text) { this.leaveFullscreen(); return; }
-    if (!this.fullscreen) {
-      const track = this.fullscreen = document.createElement("track");
-      // Loading it as captions immediately can cause Chromium to re-enable
-      // the site's hidden track. Set the display kind after the empty load.
-      track.kind = "metadata";
-      track.label = "Folio";
-      track.dataset.folioUi = "captions";
-      track.src = "data:text/vtt;charset=utf-8,WEBVTT%0A%0A";
-      video.append(track);
-      track.track.mode = "hidden";
-      this.cue = new VTTCue(0, Infinity, text);
-      const ready = () => {
-        if (track !== this.fullscreen || !this.cue) return;
-        track.kind = "captions";
-        track.track.mode = "showing";
-        track.track.addCue(this.cue);
-      };
-      track.onload = ready;
-      track.onerror = ready;
-    } else if (this.cue && this.cue.text !== text) this.cue.text = text;
-  }
-
-  owns(track: TextTrack) { return track === this.fullscreen?.track; }
-
-  private leaveFullscreen() {
-    this.fullscreen?.remove();
-    this.fullscreen = this.cue = undefined;
-  }
-
-  show(video: HTMLVideoElement, line: Line, text: string) {
-    this.original.textContent = line.native ? "" : line.text;
-    this.translation.textContent = text;
-    this.position(video, line);
-  }
-  hide() { this.host.hidden = true; this.original.textContent = this.translation.textContent = ""; this.leaveFullscreen(); }
-  remove() { this.leaveFullscreen(); this.host.remove(); }
-}
 
 /** Session-local lookahead. A seek may use a finished translation but never a late cue's output. */
 export class VideoTranslator {
   private video?: HTMLVideoElement;
-  private track?: TextTrack;
-  private enabledTrack?: TextTrack;
-  private layer = new CaptionLayer();
-  private cache = new Map<string, string>();
+  private media?: PlayerTrack;
+  private timeline?: CaptionTimeline;
+  private boundary?: number;
+  private readonly lookahead: CaptionWindow;
+  private seekTimer?: number;
+  private followingSeek = false;
+  private layer = new CaptionLayer(() => this.reposition());
+  private readonly buffer: CaptionBuffer;
   private current?: Line;
   private pending?: AbortController;
-  private lookahead?: AbortController;
-  private forecast = new Set<string>();
   private url = location.href;
   private source?: string;
   private timer?: number;
@@ -139,15 +36,30 @@ export class VideoTranslator {
   private readonly events = new AbortController();
   private mediaEvents?: AbortController;
   private readonly tick = () => this.refresh();
+  private readonly native = new NativeCaptions(track => this.layer.owns(track), this.tick);
   private readonly reposition = () => {
     if (this.video && this.current) this.layer.position(this.video, this.current);
   };
 
-  constructor(private session: VideoSession) {}
+  constructor(private session: VideoSession, private target: TargetLanguage, bilingual: boolean) {
+    this.buffer = new CaptionBuffer(session);
+    this.lookahead = new CaptionWindow(this.buffer, this.native, target);
+    this.layer.setBilingual(bilingual);
+    observeCaptions(style => {
+      this.layer.appearance(style);
+      this.reposition();
+    }, this.events.signal);
+  }
+
+  setBilingual(bilingual: boolean) {
+    this.layer.setBilingual(bilingual, this.video, this.current);
+  }
 
   start() {
     this.refresh();
-    this.timer = window.setInterval(this.tick, 300);
+    // Player events and the media clock handle active playback. Poll only
+    // for a replacement element and sites without a caption event.
+    this.timer = window.setInterval(this.tick, 850);
     const options = { signal: this.events.signal, capture: true, passive: true };
     window.addEventListener("scroll", this.reposition, options);
     window.addEventListener("resize", this.reposition, options);
@@ -157,7 +69,15 @@ export class VideoTranslator {
     window.addEventListener("pagehide", () => this.stop(), options);
   }
 
-  status(): VideoStatus { return { ...this.state }; }
+  status(): VideoStatus {
+    if (this.stopped) return { ...this.state };
+    const track = this.timeline?.source ?? (this.native.track ? "native" : this.current?.element ? "live" : undefined);
+    return { ...this.state, track, hasVideo:!!this.video,
+      canOpenTranscript:this.media?.canOpenTranscript,
+      cueCount:this.timeline?.cues.length ?? this.native.track?.cues?.length ?? 0 };
+  }
+  useTranscript() { return this.media?.open(); }
+  setTrack(track?: CaptionTimeline) { this.media?.select(track); }
 
   stop(message?: string) {
     if (this.stopped) return;
@@ -172,13 +92,15 @@ export class VideoTranslator {
 
   private detach() {
     this.mediaEvents?.abort();
-    this.track?.removeEventListener("cuechange", this.tick);
-    if (this.enabledTrack?.mode === "hidden") this.enabledTrack.mode = "disabled";
-    this.track = this.enabledTrack = undefined;
+    clearTimeout(this.seekTimer);
+    clearTimeout(this.boundary);
+    this.followingSeek = false;
+    this.native.detach();
+    this.timeline = this.media = undefined;
     this.video = undefined;
-    this.cache.clear();
     this.resetLine();
-    this.cancelLookahead();
+    this.buffer.clear();
+    this.lookahead.reset();
   }
 
   private resetLine(replacing = false) {
@@ -188,12 +110,6 @@ export class VideoTranslator {
     if (!replacing) this.layer.hide();
   }
 
-  private cancelLookahead() {
-    this.lookahead?.abort();
-    this.lookahead = undefined;
-    this.forecast.clear();
-  }
-
   private attach(video?: HTMLVideoElement) {
     this.detach();
     if (!video) return;
@@ -201,59 +117,59 @@ export class VideoTranslator {
     this.source = video.currentSrc;
     this.mediaEvents = new AbortController();
     const options = { signal: this.mediaEvents.signal };
-    for (const type of ["seeked", "loadedmetadata", "loadeddata", "emptied", "ended"]) video.addEventListener(type, this.tick, options);
+    this.media = new PlayerTrack(video,options.signal,this.tick);
+    for (const type of ["seeked", "loadedmetadata", "loadeddata", "emptied", "ended", "error", "ratechange", "playing", "pause"]) video.addEventListener(type, this.tick, options);
     video.addEventListener("seeking", () => {
       this.resetLine();
-      this.cancelLookahead();
+      this.buffer.cancel();
+      this.lookahead.reset();
+      this.followingSeek = true;
+      clearTimeout(this.seekTimer);
+      // On slow networks the destination can be known before the video
+      // is buffered. Wait for the scrub to settle, then warm just this cue.
+      this.seekTimer = window.setTimeout(() => {
+        if (!video.seeking || document.hidden || this.url !== location.href || !this.media?.active) return;
+        const cue = this.timeline?.at(video.currentTime);
+        if (cue && this.timeline) this.lookahead.warm(cue, this.timeline);
+      }, 110);
     }, options);
     for (const type of ["change", "addtrack", "removetrack"]) video.textTracks.addEventListener(type, this.tick, options);
-    // Observe only this player's caption changes. No interception of player traffic.
-    const player = video.closest(".html5-video-player, .bpx-player-container, .video-js");
-    if (player) {
-      const observer = new MutationObserver(changes => {
-        if (changes.some(change => {
-          const node = change.target.nodeType === 1 ? change.target as Element : change.target.parentElement;
-          return node?.closest(".caption-window,.ytp-caption-window-container,.bpx-player-subtitle-wrap,.vjs-text-track-display")
-            || [...change.addedNodes].some(n => n.nodeType === 1 && (n as Element).matches(".caption-window,.bpx-player-subtitle-panel-text"));
-        })) this.refresh();
-      });
-      observer.observe(player, { subtree: true, childList: true, characterData: true });
-      options.signal.addEventListener("abort", () => observer.disconnect(), { once: true });
-    }
+    watchPlayer(video, this.tick, options.signal);
   }
 
-  private selectTrack(video: HTMLVideoElement) {
-    const tracks = Array.from(video.textTracks).filter(t => !this.layer.owns(t) && (t.kind === "subtitles" || t.kind === "captions"));
-    const next = tracks.find(t => t.mode === "showing") ?? tracks.find(t => t.mode === "hidden") ?? tracks[0];
-    if (next === this.track) return;
-    this.track?.removeEventListener("cuechange", this.tick);
-    if (this.enabledTrack && this.enabledTrack !== next && this.enabledTrack.mode === "hidden") this.enabledTrack.mode = "disabled";
-    this.enabledTrack = undefined;
-    this.track = next;
-    if (next?.mode === "disabled") { next.mode = "hidden"; this.enabledTrack = next; }
-    next?.addEventListener("cuechange", this.tick);
-    this.resetLine();
-    this.cancelLookahead();
-    this.cache.clear();
+  private sync(video: HTMLVideoElement) {
+    this.media?.inspect();
+    const trackChanged = this.native.sync(video);
+    if (trackChanged || this.timeline !== this.media?.current) {
+      this.timeline = this.media?.current;
+      this.resetLine();
+      this.buffer.clear();
+      this.lookahead.reset();
+    }
+    // Use the media clock to wake near a known cue boundary. DOM changes
+    // and native cuechange still work when no complete track is available.
+    clearTimeout(this.boundary);
+    if (!this.timeline || video.paused || video.seeking || !video.playbackRate) return;
+    const at = video.currentTime;
+    const next = this.timeline.cues[this.timeline.next(at)];
+    const end = Math.min(this.timeline.at(at)?.end ?? Infinity,next?.start ?? Infinity);
+    if (end < at + 1.1 * video.playbackRate) this.boundary = window.setTimeout(this.tick,Math.max(12, (end - at) * 1000 / video.playbackRate));
   }
 
   private read(video: HTMLVideoElement): Line | undefined {
-    if (!video.isConnected || video.seeking || video.ended) return;
-    const nodes = subtitleNodes(video);
-    const visible = nodes.map(node => node.textContent?.trim()).filter(Boolean).join(" ");
-    if (visible) return { text: visible, native: true, element: nodes[0] };
-    const active = Array.from(this.track?.activeCues ?? []).filter(cue =>
-      cue.startTime <= video.currentTime && video.currentTime < cue.endTime);
-    // Before the first play() Chromium may have loaded the track without
-    // updating activeCues. Only inspect the cues starting at the initial frame.
-    const cues = this.track?.cues;
-    if (!active.length && video.paused && video.currentTime === 0 && cues) {
-      for (let i = 0; i < cues.length && cues[i].startTime <= 0; i++) {
-        if (cues[i].endTime > 0) active.push(cues[i]);
-      }
+    if (!video.isConnected || video.seeking || video.ended || this.media?.active === false) return;
+    const visible = playerSubtitle(video);
+    const cue = this.timeline?.at(video.currentTime);
+    if (cue) {
+      // An old or different-language asset may be present after navigation.
+      // Prefer the player's live words to a conflicting prediction.
+      const text = visible?.text.toLowerCase().trim();
+      if (text && this.timeline?.source !== "file" && !cue.text.toLowerCase().includes(text) &&
+          !text.includes(cue.text.toLowerCase())) return visible;
+      return {text:cue.text, start:cue.start, native:!!visible, element:visible?.element};
     }
-    const text = active.map(textOf).filter(Boolean).join("\n");
-    if (text) return { text, native: this.track?.mode === "showing", start: active[0].startTime };
+    if (this.timeline?.source === "file") return;
+    return visible ?? this.native.read(video);
   }
 
   private refresh() {
@@ -261,44 +177,68 @@ export class VideoTranslator {
     if (location.href !== this.url) { this.stop(); return; }
     if (document.hidden) {
       if (this.current) this.resetLine();
-      this.cancelLookahead();
+      this.buffer.cancel();
+      this.lookahead.reset();
       this.state.state = "waiting";
-      this.state.message = "回到视频页面后继续翻译";
+      this.state.message = "切回视频后继续";
       return;
     }
     const video = pickVideo();
     if (video !== this.video || (video && video.currentSrc !== this.source)) this.attach(video);
     if (!video) {
       this.state.state = "waiting";
-      this.state.message = "等待页面中的视频";
+      this.state.message = "等待视频";
       return;
     }
-    this.selectTrack(video);
+    this.sync(video);
+    if (!this.media?.active) {
+      this.resetLine();
+      this.buffer.cancel();
+      this.lookahead.reset();
+      this.state.state = "waiting";
+      this.state.message = this.media?.failed ? "视频暂不可用" : "等待正片";
+      return;
+    }
     const line = this.read(video);
     if (!line) {
+      this.lookahead.leave(this.current);
       if (this.current) this.resetLine();
       this.state.state = "waiting";
-      this.state.message = this.track ? "等待下一条字幕" : "请在播放器中打开字幕";
+      this.state.message = this.timeline || this.native.track ? "等待对白" :
+        this.media?.loginRequired ? "播放器字幕需登录" :
+        this.media?.canOpenTranscript ? "可用视频文稿" : "请在播放器中打开字幕";
+      if (this.timeline && this.media?.active && !video.seeking && !video.ended && !video.paused) this.prefetch(video);
       return;
     }
     this.state.state = "active";
-    this.state.message = "正在翻译当前视频的字幕";
     if (line.text === this.current?.text && line.start === this.current.start && line.native === this.current.native) {
       this.current.element = line.element;
       this.reposition();
+      if (!video.paused && line.start !== undefined) this.prefetch(video);
       return;
     }
+    this.lookahead.leave(this.current);
     this.resetLine(true);
     this.current = line;
-    const cached = this.cache.get(line.text);
+    this.state.message = "";
+    const cached = this.buffer.get(line);
     this.layer.show(video, line, cached ?? "");
     if (cached) {
+      this.followingSeek = false;
+      this.state.encountered = (this.state.encountered ?? 0) + 1;
       this.record(0, true);
-    } else if (line.text.length <= 4_000 && /\p{L}/u.test(line.text)) {
-      if (this.forecast.has(line.text)) this.cancelLookahead();
+    } else if (line.text.length > 4_000) {
+      this.state.message = "字幕过长";
+    } else if (!/\p{L}/u.test(line.text)) {
+      this.state.message = "等待对白";
+    } else if (isAlreadyTargetLanguage(line.text, this.target, line.element?.closest("[lang]")?.getAttribute("lang") ?? this.timeline?.language ?? this.native.track?.language)) {
+      this.state.message = "已是" + LANGUAGES[this.target].label;
+    } else {
+      this.state.encountered = (this.state.encountered ?? 0) + 1;
+      if (!this.state.shown) this.state.message = "翻译中…";
       void this.translate(video, line);
     }
-    if (!line.element) this.prefetch(video);
+    if (!line.element || line.start !== undefined) this.prefetch(video);
   }
 
   private isCurrent(video: HTMLVideoElement, line: Line) {
@@ -307,12 +247,8 @@ export class VideoTranslator {
     return latest?.text === line.text && latest.start === line.start;
   }
 
-  private remember(source: string, text: string) {
-    this.cache.set(source, text);
-    if (this.cache.size > 160) this.cache.delete(this.cache.keys().next().value!);
-  }
-
   private record(duration: number, cached: boolean) {
+    this.state.message = "";
     this.state.shown!++;
     if (cached) this.state.readyOnTime!++;
     this.state.firstMs ??= Math.round(duration);
@@ -323,50 +259,57 @@ export class VideoTranslator {
     const controller = this.pending = new AbortController();
     try {
       // Avoid sending each intermediate word from a rapidly growing live caption.
-      if (line.element) await new Promise(resolve => setTimeout(resolve, 100));
+      if (line.element && line.start === undefined) {
+        const complete = /[。！？.!?…][”’"\])》」]*$/u.test(line.text);
+        await new Promise(resolve => setTimeout(resolve, complete ? 32 : 100));
+      }
       if (!this.isCurrent(video, line)) return;
       let first: number | undefined;
-      const [value] = await this.session.translate([{ id: "1", text: line.text }], "visible", partial => {
-        const text = partial[0]?.text;
+      const paint = (text: string) => {
         if (text && this.isCurrent(video, line)) {
           first ??= performance.now();
           this.layer.show(video, line, text);
         }
-      }, controller.signal);
-      if (!this.isCurrent(video, line)) return;
-      this.remember(line.text, value.text);
-      this.layer.show(video, line, value.text);
+      };
+      let result: string | undefined;
+      if (this.buffer.pending(line)) {
+        result = await this.buffer.follow(line, paint, controller.signal);
+        if (controller.signal.aborted || !this.isCurrent(video, line)) return;
+        if (!result && first !== undefined) this.layer.show(video, line, "");
+      }
+      if (!result) {
+        const [value] = await this.session.translate([{ id: "1", text: line.text }], "visible", partial => {
+          if (partial[0]?.text) paint(partial[0].text);
+        }, controller.signal, this.lookahead.context(line, this.timeline));
+        if (!this.isCurrent(video, line)) return;
+        result = value.text;
+        this.buffer.remember(line, result);
+      }
+      this.layer.show(video, line, result);
       this.record((first ?? performance.now()) - start, false);
+      if (this.followingSeek) {
+        this.followingSeek = false;
+        if (line.start !== undefined) this.prefetch(video);
+      }
     } catch (error) {
       if (controller.signal.aborted || !this.isCurrent(video, line)) return;
-      this.stop(pageError(publicError(error)).message);
+      const feedback = pageError(publicError(error));
+      // A bad cue must not mute the rest of the programme. Keep the
+      // original, discard any unverified draft, and advance normally.
+      if (["INVALID_RESPONSE", "UNTRANSLATED", "INCOMPLETE_RESPONSE", "VALUE_CHANGED",
+           "NETWORK_ERROR", "TIMEOUT", "PROVIDER_ERROR"].includes(feedback.code)) {
+        this.layer.show(video, line, "");
+        this.followingSeek = false;
+        this.state.missed = (this.state.missed ?? 0) + 1;
+        this.state.message = "此句保留原文";
+        return;
+      }
+      this.stop(feedback.message);
     }
   }
 
   private prefetch(video: HTMLVideoElement) {
-    if (this.lookahead || !this.track?.cues || this.current?.start === undefined) return;
-    const cues = this.track.cues;
-    const time = video.currentTime;
-    const next = new Set<string>();
-    let lo = 0, hi = cues.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (cues[mid].startTime <= time) lo = mid + 1;
-      else hi = mid;
-    }
-    for (let i = lo; i < cues.length && cues[i].startTime <= time + 12 && next.size < 4; i++) {
-      const text = textOf(cues[i]);
-      if (text && text.length <= 500 && text !== this.current?.text && !this.cache.has(text)) next.add(text);
-    }
-    if (!next.size) return;
-    this.forecast = next;
-    const controller = this.lookahead = new AbortController();
-    const blocks = [...next].map((text, i) => ({ id: String(i + 1), text }));
-    void this.session.translate(blocks, "prefetch", undefined, controller.signal).then(result => {
-      if (controller.signal.aborted) return;
-      for (const { id, text } of result) this.remember(blocks[Number(id) - 1].text, text);
-    }).catch(() => { /* A missed preview remains eligible when it becomes current. */ }).finally(() => {
-      if (this.lookahead === controller) { this.lookahead = undefined; this.forecast.clear(); }
-    });
+    if (this.followingSeek && this.pending && this.current && !this.buffer.get(this.current)) return;
+    if (this.timeline || this.current?.start !== undefined) this.lookahead.forecast(video, this.timeline);
   }
 }

@@ -2,6 +2,78 @@
 
 性能记录首先回答读者等了多久，再用同一次任务的阶段解释等待发生在哪里。首段、首屏和整页是三个不同结果；请求返回、DOM 写入和浏览器真正绘制也不能混称。本协议不复用历史单次网络数字作为当前版本的速度承诺。
 
+## 0.3 对照命令
+
+先在两个目录使用各自的锁文件安装并构建。对照网页用 `3db4bee`，历史单句用 `f0756c7`。不要用日常浏览器跑这些脚本。模型实测仅接受开发者自己启动的 `127.0.0.1` 兼容服务，使用临时配置，不读取已登记的账号。
+
+```bash
+export FOLIO_LOCAL_MODEL_URL=http://127.0.0.1:8080/v1
+export FOLIO_LOCAL_MODEL=default_model
+export FOLIO_TEST_BASE_DIST=/path/to/folio-0.2.0/dist
+export FOLIO_MODEL_CROSSOVER=1 FOLIO_MODEL_ROUNDS=3
+FOLIO_ARTICLE_OUTPUT=test-results/part-A npm run benchmark:article
+# 在两组之间重新启动同一服务
+FOLIO_ARTICLE_OUTPUT=test-results/part-B FOLIO_MODEL_REVERSE=1 npm run benchmark:article
+npm run --silent benchmark:summary -- test-results/part-A test-results/part-B
+
+export FOLIO_TEST_BASE_DIST=/path/to/f0756c7/dist FOLIO_MODEL_ROUNDS=5
+FOLIO_PAIRS_OUTPUT=test-results/sentences-A npm run benchmark:paired -- --singles
+# 保持模型和提示缓存设置不变，重启同一服务再反转发送顺序
+FOLIO_MODEL_REVERSE=1 FOLIO_PAIRS_OUTPUT=test-results/sentences-B \
+  npm run benchmark:paired -- --singles
+npm run --silent benchmark:summary -- --singles test-results/sentences-A test-results/sentences-B
+```
+
+- 百段原文取自 [SQLite 的原子提交说明](https://www.sqlite.org/atomiccommit.html)。按完整句子分段，取前 100 个符合长度条件的段落。保存输入和 SHA-256。若网页变化，可用 `FOLIO_ARTICLE_HTML` 指向之前保存的 HTML。两组原文、模型或浏览器版本不一致时不要合并统计。
+- `scripts/benchmark-article.ts` 运行扩展、临时辅助程序和模型。点击发生在扩展弹窗页面，记录回环代理转发 HTTP、首段可见文字写入、首屏各段完成及下一次动画帧。首屏完成或 15 秒后跳到第 76 段，取先到者。跳读只计该段，不以旁边先返回的译文代替。缓存轮重新打开同一地址，不再跳读。只在排查布局时开启 `FOLIO_ARTICLE_GEOMETRY=1`。
+- 单句从辅助程序收到任务的客户端发出命令开始，首字取首次有效进度回调，结束取完整响应或明确失败。不含弹窗、浏览器绘制。固定的 18 句依据原始记录预先选定。另两句保留在全部 20 句里。失败原因仍在 `raw.json`。中位数取排序后中间的值，偶数样本取中间两项的平均。P95 取向上取整的次序统计量，缺失值单列。
+- 单句每组内按句子和轮次交替发起。两组互换先后，使每句在每一版都先发 5 次，后发 5 次。更改模型服务的提示缓存容量时用新的输出目录，分别统计。提示缓存保留了之前算过的前缀，和 Folio 对整段译文的复用分开看。
+- 速度之外还要核对结构和语义。[译文对读](TRANSLATION-QUALITY.md)含匿名对读步骤。一次成功响应或完整占位符不能说明译义正确。
+
+### 改一个术语会重译几段
+
+把 `FOLIO_ARTICLE_GLOSSARY` 设为一条命中部分段落的词条，例如 `sector size=扇区大小`，并设 `FOLIO_ARTICLE_STILL=1`。沿用上面的百段回环实验，两个版本都需要支持术语。每轮依次清缓存初译、重开、加词、重开、移除、重开。`repeat` 为 0–5，`change` 只有加词或移除时存在。加词时检查实际模型目标段号与术语匹配的集合一致。移除时应取到同轮初译的版本。其余三次重开均须 0 次请求。测试的是单段请求、无手改、缓存未被清理或淘汰的网页正文。
+
+### 选区和撤销
+
+复用上面的浏览器和本机模型环境。`FOLIO_LOCAL_MODEL_URL` 只接受本机 HTTP 回环，使用临时扩展和辅助程序注册。脚本内自带一封虚构的短信。可选的 `FOLIO_QUICK_DRAFT` 是测试者提供的改稿，不计入翻译质量。
+
+```sh
+FOLIO_QUICK_DRAFT='在这里输入测试稿' node_modules/.bin/tsx scripts/test-local-quick.ts
+```
+
+在 `test-results/local-quick` 查看初译、精译、原框值、一次撤销和请求记录。记录中的数字 0 表示选区文本，1 和 2 分别对应称呼与署名。脚本检查两次请求的翻译目标都只匹配 0。选区有几何信息时，检查卡片顶端距文字下沿约 8 CSS 像素。该例只验证操作，不作速度或质量对比。
+
+可设置 `FOLIO_QUICK_TERM='原词=译法'`，选取短信里实际出现的一个词。脚本会再译这个词，带到术语表中，先核对尚未保存，然后点保存、重译整段，单列有没有采纳术语。`npm run test:terms` 另用两个隔离的设置页检查并发保存，不使用模型。
+
+### 单独量浏览器开销
+
+```bash
+FOLIO_BENCHMARK_BASE=3db4bee FOLIO_BENCHMARK_SCROLL=1 npm run benchmark:reading
+FOLIO_BASE_READER_DIST=/path/to/folio-0.2.0/dist/extension FOLIO_BENCHMARK_SCROLL=1 npm run benchmark:files
+FOLIO_BENCHMARK_SCROLL=1 FOLIO_SHELF_ONLY=1 npm run test:reading
+```
+
+前两项输出 `test-results/reading-timing.json`、`test-results/files.json`，第三项输出 `test-results/restore.json`。千段网页使用即时返回的固定译文，先滚原文，再滚双语页面。文件预览不发起翻译。续读用预置回复写入本机后再打开。保留每帧的时间间隔、滚动位置和浏览器报告的长任务。动画帧按浏览器实际节奏回调，不能拿 DOM 更新频率代替。
+
+### 连续阅读
+
+默认从 SQLite 技术文章中取 100 个按完整句子重分的短段。加 `FOLIO_ARTICLE_PARAGRAPHS=1` 则取同一篇文章开头满足条件的 100 个自然段，不在段内拆句。两种方式都先折叠空白，只保留至少 32 字符且以英文句末标点结束的段落。每次记录 `article.json` 中的分段方式、原文和内容摘要。长段会改变首屏可见的段数、译文长度和整篇用时，应另建输出目录，单独汇总。
+
+百段基准默认在首屏译完后跳到第 76 段，最迟在 15 秒时跳转。加 `FOLIO_ARTICLE_STILL=1` 可以固定在原处读完整篇。加 `FOLIO_ARTICLE_JUMP_AFTER_MS=700` 可以在首屏尚未译完时跳走，`jumpedAt` 记录相对点击的真实时刻。该组的首屏全部完成时间包含离开后等待回填的时间。三种读法分别运行和汇总。脚本记录两份扩展的核心脚本和辅助程序组合摘要。摘要、文章、浏览器或读法不一致时不能合并统计。段落缺失、跳转丢失、缓存未命中或超时时，脚本会保存已有实测并返回非零状态。不同模型进程如果都叫 `default_model`，还需在外部记录权重摘要。
+
+### 注入耗时
+
+```bash
+FOLIO_READABLE_BUILD=1 npm run build
+mkdir -p test-results/readable/extension
+cp dist/extension/content.js test-results/readable/extension/
+npm run build
+FOLIO_TEST_BASE_DIST=test-results/readable FOLIO_TEST_DIST=dist FOLIO_BENCHMARK_ROUNDS=60 npm run benchmark:injection
+```
+
+在同一个隔离浏览器加载两份只保留正文脚本的最小扩展，逐轮对调顺序。`test-results/injection.json` 分别记录新页面和同页第二次执行脚本的耗时。这一步没有连接辅助程序或模型，只衡量内容脚本的注入成本。
+
 ## 运行与产物
 
 ```bash
@@ -77,3 +149,14 @@ npx tsx scripts/analyze-performance.ts trace.json --output report.json \
 ## 回归判定
 
 先要求固定页面范围完整、无重复译文、停止后无迟到回填、缓存命中时模拟 provider 调用为 0，再比较同条件的首段/首屏/滚动/整页。速度不能靠漏译、跳过失败或少翻段落改善。新增调度策略至少保留相同可译范围与最终文本结果，并检查失败/取消比例没有增加。
+
+### 用同一次测速里的译文校读
+
+在运行前定好对照轮次。下面取第一轮的原始记录，保留每一段最终出现的文字，包括缺失。先用同一输入和初译构建生成匿名对照，再做离线评阅。复测另存到新目录，已有的分配表不能被覆盖。
+
+```bash
+npm run review:article -- test-results/A/baseline-1.json test-results/A/candidate-1.json test-results/paired
+npm run review:form -- test-results/paired/inputs.json test-results/paired/pairs.json test-results/paired.html
+```
+
+只把 HTML 给评阅者。对照表和原始时间在本机目录里。这里的文章已经用于开发，能说明这篇长文和这两份输出，不能替代新题材的独立盲评。两个模型或两台机器的速度应另列。

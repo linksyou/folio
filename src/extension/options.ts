@@ -1,18 +1,24 @@
-import { normalizeGlossary } from "../shared/glossary.js";
+import { changedEndpoint, syncModelFields, watchEndpoint } from "./options-sync.js";
+import { setHostState, showError, showNotice } from "./options-notices.js";
+import { required } from "./ui.js";
+import { connectionLock } from "./options-lock.js";
+import { initializeAccount } from "./options-account.js";
+import { modelCatalog, setReasoningOptions } from "./options-models.js";
+import { localOptions } from "./options-local.js";
+import { host, renderedRoute, chineseError } from "./options-api.js";
+import { saveWithTerms } from "./options-glossary.js";
+import { glossaryEditor } from "./glossary-editor.js";
+import { initializeSiteList } from "./options-sites.js";
+import { initializeCaptionOptions } from "./options-captions.js";
+import { initializeNavigation, watchDraft } from "./options-nav.js";
+import { renderShortcuts } from "./shortcuts.js";
 import type {
-  ExtensionRequest,
-  HostCommand,
   HostStatus,
-  Model,
-  ReasoningChoice,
-  Result,
   SaveSettings,
 } from "../shared/protocol.js";
 import {
   REASONING_CHOICES,
-  REASONING_LABELS,
   normalizeReasoningChoice,
-  reasoningChoicesForModel,
 } from "../shared/reasoning.js";
 import { LANGUAGES, isTargetLanguage } from "../shared/languages.js";
 import { initializeTranslationStyle } from "./options-style.js";
@@ -20,20 +26,9 @@ import { initializeDisplaySettings } from "./options-display.js";
 import { initializeTranslationCache } from "./options-cache.js";
 import { initializeFloatingSettings } from "./floating-settings.js";
 
-function required<T extends HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
-  if (!element) throw new Error(`Missing element: ${id}`);
-  return element as T;
-}
-
-const errorBox = required<HTMLParagraphElement>("host-error");
 const targetLanguage = required<HTMLSelectElement>("target-language");
-const glossary = required<HTMLTextAreaElement>("glossary");
-const glossaryError = required<HTMLParagraphElement>("glossary-error");
-glossary.oninput = () => {
-  glossary.removeAttribute("aria-invalid");
-  glossaryError.hidden = true;
-};
+const terms = glossaryEditor();
+const parallelism = required<HTMLSelectElement>("parallelism");
 const displaySettings = initializeDisplaySettings();
 initializeFloatingSettings();
 for (const [value, language] of Object.entries(LANGUAGES)) {
@@ -44,118 +39,54 @@ for (const [value, language] of Object.entries(LANGUAGES)) {
 }
 const hostHelp = required<HTMLDivElement>("host-help");
 const hostControls = required<HTMLFieldSetElement>("host-controls");
-const hostState = required<HTMLSpanElement>("host-state");
 const retryHostButton = required<HTMLButtonElement>("retry-host");
-const notice = required<HTMLParagraphElement>("notice");
-const profileSelect = required<HTMLSelectElement>("profile");
-const modelSelect = required<HTMLSelectElement>("chatgpt-model");
-const modelStatus = required<HTMLParagraphElement>("model-status");
-const refreshModelsButton = required<HTMLButtonElement>("refresh-models");
-const chatgptReasoningSelect = required<HTMLSelectElement>("chatgpt-reasoning");
+const catalog = modelCatalog(() => currentStatus, () => lock.busy, handleHostFailure);
+const { select:modelSelect, strength:chatgptReasoningSelect, refreshButton:refreshModelsButton,
+  status:modelStatus, refresh:refreshModels } = catalog;
 const customReasoningSelect = required<HTMLSelectElement>("custom-reasoning");
-const authSummary = required<HTMLElement>("auth-summary");
 const baseUrlInput = required<HTMLInputElement>("custom-base-url");
 const apiKeyInput = required<HTMLInputElement>("api-key");
 const customModelInput = required<HTMLInputElement>("custom-model");
 const keySummary = required<HTMLSpanElement>("key-summary");
 const cancelLoginButton = required<HTMLButtonElement>("cancel-login");
-const loginButton = required<HTMLButtonElement>("login");
-const loginNewButton = required<HTMLButtonElement>("login-new");
-const logoutButton = required<HTMLButtonElement>("logout");
 const testButton = required<HTMLButtonElement>("test");
-const usageLink = required<HTMLAnchorElement>("usage-link");
-const planBadge = required<HTMLSpanElement>("plan-badge");
-const planWelcome = required<HTMLDialogElement>("plan-welcome");
 const endpointPreview = required<HTMLElement>("custom-endpoint");
 
-const modelCatalogs = new Map<string, Model[]>();
-const latestModelRequest = new Map<string, number>();
-let modelRequestSequence = 0;
-let activeProfileKey = "signed-out";
+const navigate = initializeNavigation(hostControls);
+const draft = watchDraft(hostControls, () => clearSavedKey, () => {
+  if (!currentStatus || lock.busy) return;
+  const refresh = endpointChanged;
+  render(currentStatus);
+  showError();
+  showNotice();
+  if (refresh) void refreshStatus();
+  else void syncLatest();
+});
+
 let currentStatus: HostStatus | undefined;
 let clearSavedKey = false;
-let loginPending = false;
-let loginAttempt = 0;
-let planWelcomeChecking = false;
-let planWelcomeAcknowledged = false;
+let endpointChanged = false;
 let retryPending = false;
-let mutationSequence = 0;
-let activeMutation: { id: number; kind: "save" | "test" | "login" | "cancel" | "logout" | "profile" } | undefined;
-let disabledBeforeMutation = new Map<HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement, boolean>();
-
-function chineseError(error: { code: string; message: string }): string {
-  if (/[㐀-鿿]/u.test(error.message)) return error.message;
-  const known: Record<string, string> = {
-    HOST_UNAVAILABLE: "未检测到本地辅助程序，请按安装说明完成注册后重新检测。",
-    LOGIN_CANCELLED: "登录已取消。",
-    AUTH_REQUIRED: "请先登录 ChatGPT。",
-    PLAN_DISABLED: "当前账号尚未允许使用 ChatGPT 计划。",
-    INVALID_SETTINGS: "连接设置不完整，请检查后重试。",
-  };
-  return known[error.code] ?? `操作失败（${error.code}），请重试。`;
-}
-
-function showError(message = ""): void {
-  errorBox.hidden = !message;
-  errorBox.textContent = message;
-  if (message) errorBox.scrollIntoView?.({ block: "nearest" });
-}
-
-function showNotice(message = ""): void {
-  notice.hidden = !message;
-  notice.textContent = message;
-}
-
-function setHostState(state: "connected" | "pending" | "offline", text: string): void {
-  hostState.className = `connection-pill ${state}`;
-  hostState.textContent = text;
-}
+const lock = connectionLock(hostControls, cancelLoginButton, syncControlAvailability);
+const account = initializeAccount({
+  lock, cancelLoginButton, status: () => currentStatus, showError, showNotice, handleHostFailure,
+  async accept(status) {
+    // Switching account is independent of unsaved connection and terminology edits.
+    currentStatus = status;
+    account.present(status);
+    catalog.render(status);
+    await refreshModels();
+  },
+});
 
 function syncControlAvailability(): void {
-  if (!currentStatus || activeMutation) return;
+  if (!currentStatus || lock.busy) return;
   const signedIn = currentStatus.auth.state === "signed_in";
   const canUsePlan = signedIn && currentStatus.auth.planEnabled;
-  logoutButton.disabled = !signedIn;
-  profileSelect.disabled = !signedIn || currentStatus.auth.profiles.length < 2;
+  account.enable(currentStatus);
   refreshModelsButton.disabled = !canUsePlan;
   modelSelect.disabled = !canUsePlan;
   chatgptReasoningSelect.disabled = !canUsePlan;
-}
-
-function setMutationControls(disabled: boolean, allowCancel = false): void {
-  const controls = hostControls.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement | HTMLTextAreaElement>("input, select, button, textarea");
-  if (disabled) {
-    disabledBeforeMutation = new Map([...controls].map((control) => [control, control.disabled]));
-    for (const control of controls) control.disabled = allowCancel && control === cancelLoginButton ? false : true;
-    hostControls.setAttribute("aria-busy", "true");
-    return;
-  }
-  for (const [control, wasDisabled] of disabledBeforeMutation) control.disabled = wasDisabled;
-  disabledBeforeMutation.clear();
-  hostControls.removeAttribute("aria-busy");
-  syncControlAvailability();
-}
-
-function beginMutation(kind: NonNullable<typeof activeMutation>["kind"], allowCancel = false): number | undefined {
-  if (activeMutation) return undefined;
-  const id = ++mutationSequence;
-  activeMutation = { id, kind };
-  setMutationControls(true, allowCancel);
-  return id;
-}
-
-function finishMutation(id: number): void {
-  if (activeMutation?.id !== id) return;
-  activeMutation = undefined;
-  setMutationControls(false);
-}
-
-function replaceLoginWithCancel(): number | undefined {
-  if (activeMutation?.kind !== "login") return undefined;
-  const id = ++mutationSequence;
-  activeMutation = { id, kind: "cancel" };
-  cancelLoginButton.disabled = true;
-  return id;
 }
 
 function setSingleOption(select: HTMLSelectElement, label: string): void {
@@ -164,19 +95,15 @@ function setSingleOption(select: HTMLSelectElement, label: string): void {
 
 function setDisconnected(message: string, showInstallHelp = true): void {
   currentStatus = undefined;
-  activeProfileKey = "signed-out";
+  document.body.classList.remove("direct");
+  endpointChanged = false;
+  renderedRoute(false);
+  catalog.disconnect();
   showNotice();
-  loginAttempt += 1;
-  loginPending = false;
-  cancelLoginButton.hidden = true;
+  account.offline();
   hostControls.disabled = true;
   hostHelp.hidden = !showInstallHelp;
-  authSummary.textContent = "本地辅助程序未连接";
-  usageLink.hidden = true;
-  planBadge.hidden = true;
   setHostState("offline", "本地程序未连接");
-  if (planWelcome.open) planWelcome.close();
-  setSingleOption(profileSelect, "等待本地程序");
   setSingleOption(modelSelect, "等待本地程序");
   setReasoningOptions(chatgptReasoningSelect, ["auto"], "auto");
   modelStatus.textContent = "连接本地辅助程序后读取模型。";
@@ -194,118 +121,40 @@ function updateEndpointPreview(): void {
   endpointPreview.textContent = base ? `${base}/chat/completions` : "请先填写基础地址";
 }
 
-async function maybeShowPlanWelcome(status: HostStatus): Promise<void> {
-  const eligible = status.auth.state === "signed_in" && status.auth.planEnabled;
-  if (!eligible) {
-    if (planWelcome.open) planWelcome.close();
-    return;
-  }
-  if (planWelcomeAcknowledged || planWelcomeChecking || planWelcome.open) return;
-  planWelcomeChecking = true;
-  try {
-    const stored = await chrome.storage.local.get("planUsageNoticeAcknowledged");
-    planWelcomeAcknowledged = stored.planUsageNoticeAcknowledged === true;
-    const latest = currentStatus;
-    if (!planWelcomeAcknowledged && latest?.auth.state === "signed_in" && latest.auth.planEnabled) planWelcome.showModal();
-  } finally {
-    planWelcomeChecking = false;
-  }
-}
-
-async function host<T>(command: HostCommand): Promise<Result<T>> {
-  try {
-    return (await chrome.runtime.sendMessage({ type: "host.request", command } satisfies ExtensionRequest)) as Result<T>;
-  } catch {
-    return { ok: false, error: { code: "HOST_UNAVAILABLE", message: "本地辅助程序不可用。" } };
-  }
-}
-
-function statusProfileKey(status: HostStatus): string {
-  if (status.auth.state !== "signed_in") return "signed-out";
-  return status.auth.profile?.id ?? "signed-in-default";
-}
-
-function setOptions(select: HTMLSelectElement, values: Array<{ id: string; label: string }>, selected = "", empty = "暂无可选项"): void {
-  select.replaceChildren();
-  for (const value of values) select.append(new Option(value.label, value.id, false, value.id === selected));
-  if (!values.length) select.append(new Option(empty, ""));
-  select.value = values.some((value) => value.id === selected) ? selected : "";
-}
-
-function selectedModel(): Model | undefined {
-  return modelCatalogs.get(activeProfileKey)?.find((model) => model.id === modelSelect.value);
-}
-
-function setReasoningOptions(select: HTMLSelectElement, choices: readonly ReasoningChoice[], selectedValue: unknown): void {
-  const selected = normalizeReasoningChoice(selectedValue);
-  const available = [...choices];
-  if (!available.includes(selected)) available.push(selected);
-  select.replaceChildren(...available.map((choice) => {
-    const unsupportedSaved = !choices.includes(choice);
-    const suffix = unsupportedSaved ? "（当前已保存，模型目录未声明支持）" : "";
-    return new Option(`${REASONING_LABELS[choice]}${suffix}`, choice, false, choice === selected);
-  }));
-  select.value = selected;
-}
-
-function updateChatgptReasoning(selectedValue: unknown): void {
-  setReasoningOptions(chatgptReasoningSelect, reasoningChoicesForModel(selectedModel()), selectedValue);
-}
-
-function renderModelCatalog(selected: string, preserveDomSelection = false, preserveReasoning = false): void {
-  const catalog = modelCatalogs.get(activeProfileKey) ?? [];
-  const wanted = preserveDomSelection && modelSelect.value ? modelSelect.value : selected;
-  const options = catalog.map((model) => ({ id: model.id, label: model.name || model.id }));
-  if (wanted && !catalog.some((model) => model.id === wanted)) options.unshift({ id: wanted, label: `${wanted}（当前选择）` });
-  setOptions(modelSelect, options, wanted, currentStatus?.auth.state === "signed_in" ? "目录暂无模型" : "登录后选择模型");
-  updateChatgptReasoning(preserveReasoning ? chatgptReasoningSelect.value : currentStatus?.settings.chatgptReasoningEffort);
-}
-
 function render(status: HostStatus): void {
   currentStatus = status;
+  renderedRoute(!!status.direct);
+  endpointChanged = false;
+  document.body.classList.toggle("direct", !!status.direct);
+  baseUrlInput.readOnly = !!status.direct;
   targetLanguage.value = status.settings.targetLanguage ?? "zh-CN";
-  glossary.value = status.settings.glossary ?? "";
-  glossaryError.hidden = true;
-  glossary.removeAttribute("aria-invalid");
+  terms.load(status.settings.glossary ?? "");
+  parallelism.value = String(status.settings.parallelism ?? 0);
+  required("throughput").hidden = !status.capabilities?.includes("adaptive-queue");
   displaySettings.migrateLegacy(status.settings.displayMode);
-  activeProfileKey = statusProfileKey(status);
   hostControls.disabled = false;
   hostHelp.hidden = true;
-  setHostState("connected", "本地程序已连接");
+  if (status.needsLocalAccess) setHostState("offline", "重新授权");
+  else setHostState("connected", status.direct ? "本机直连" : "本机已连接");
 
   const provider = document.querySelector<HTMLInputElement>(`input[name='provider'][value='${status.settings.provider}']`);
   if (provider) provider.checked = true;
   required<HTMLElement>("chatgpt-section").hidden = status.settings.provider !== "chatgpt";
   required<HTMLElement>("custom-section").hidden = status.settings.provider !== "custom";
 
-  const auth = status.auth;
-  const signedIn = auth.state === "signed_in";
-  const canUsePlan = signedIn && auth.planEnabled;
-  authSummary.textContent = signedIn
-    ? `${auth.profile?.label ?? "已登录"}${auth.planEnabled ? " · 计划可用" : " · 计划暂不可用"}`
-    : "尚未登录 ChatGPT";
-  usageLink.hidden = !canUsePlan;
-  planBadge.hidden = !canUsePlan;
-  loginButton.hidden = signedIn;
-  loginNewButton.textContent = signedIn ? "登录其他账号" : "使用其他账号登录";
-  setOptions(profileSelect, auth.profiles.map((profile) => ({ id: profile.id, label: profile.email ? `${profile.label} · ${profile.email}` : profile.label })), auth.profile?.id, signedIn ? "当前账号" : "尚未登录");
-
   baseUrlInput.value = status.settings.customBaseUrl;
   customModelInput.value = status.settings.customModel;
   setReasoningOptions(customReasoningSelect, REASONING_CHOICES, status.settings.customReasoningEffort);
   updateEndpointPreview();
-  renderModelCatalog(status.settings.chatgptModel);
-  modelStatus.textContent = canUsePlan
-    ? modelCatalogs.has(activeProfileKey) ? `已读取 ${modelCatalogs.get(activeProfileKey)!.length} 个模型。` : "正在读取模型目录…"
-    : signedIn ? "当前账号的 ChatGPT 计划暂不可用。" : "登录后读取可用模型。";
-
+  catalog.render(status);
   clearSavedKey = false;
   apiKeyInput.value = "";
-  apiKeyInput.placeholder = status.settings.hasApiKey ? "已保存；留空则保持不变" : "输入 API Key";
+  apiKeyInput.placeholder = status.settings.hasApiKey ? "已保存" : "可选";
   required("clear-key").hidden = !status.settings.hasApiKey;
   keySummary.textContent = status.settings.hasApiKey ? "已保存 Key" : "未保存 Key";
   syncControlAvailability();
-  void maybeShowPlanWelcome(status);
+  draft.reset();
+  account.present(status);
 }
 
 async function refreshStatus(): Promise<boolean> {
@@ -314,7 +163,9 @@ async function refreshStatus(): Promise<boolean> {
   setHostState("pending", "正在连接");
   const response = await host<HostStatus>({ type: "status" });
   if (!response.ok) {
-    setDisconnected(chineseError(response.error), ["HOST_UNAVAILABLE", "HOST_OUTDATED"].includes(response.error.code));
+    const missing = response.error.code === "HOST_UNAVAILABLE";
+    const reason = missing ? (retryPending ? "仍未检测到辅助程序" : "") : chineseError(response.error);
+    setDisconnected(reason, missing || response.error.code === "HOST_OUTDATED");
     return false;
   }
   render(response.result);
@@ -322,53 +173,38 @@ async function refreshStatus(): Promise<boolean> {
   return currentStatus !== undefined;
 }
 
-async function refreshModels(): Promise<void> {
-  const status = currentStatus;
-  if (!status || status.auth.state !== "signed_in" || !status.auth.planEnabled) return;
-  const profileKey = activeProfileKey;
-  const request = ++modelRequestSequence;
-  latestModelRequest.set(profileKey, request);
-  refreshModelsButton.disabled = true;
-  modelStatus.textContent = modelCatalogs.has(profileKey) ? "正在更新模型目录…" : "正在读取模型目录…";
-  const response = await host<Model[]>({ type: "models.list" });
-  if (activeProfileKey !== profileKey || latestModelRequest.get(profileKey) !== request) return;
-  if (!activeMutation) refreshModelsButton.disabled = false;
-  if (!response.ok) {
-    if (response.error.code === "HOST_UNAVAILABLE") handleHostFailure(response.error);
-    else {
-      modelStatus.textContent = modelCatalogs.has(profileKey) ? "刷新失败，继续使用上次读取的模型。" : "模型目录读取失败，请重试。";
-      if (currentStatus?.settings.provider === "chatgpt") showError(chineseError(response.error));
-    }
-    renderModelCatalog(currentStatus?.settings.chatgptModel ?? "", true, true);
-    return;
-  }
-  modelCatalogs.set(profileKey, response.result);
-  renderModelCatalog(currentStatus?.settings.chatgptModel ?? "", true, true);
-  modelStatus.textContent = response.result.length ? `已读取 ${response.result.length} 个模型。` : "账号未返回可用模型。";
-}
-
 function settingsSnapshot(): SaveSettings | undefined {
+  if (endpointChanged) {
+    showError(switched);
+    return undefined;
+  }
   if (!currentStatus) {
     setDisconnected("本地辅助程序未连接，请完成安装后重新检测。");
     return undefined;
   }
   const selectedProvider = document.querySelector<HTMLInputElement>("input[name='provider']:checked")?.value;
   if (selectedProvider !== "custom" && !modelSelect.value) {
+    navigate("connection-settings");
     showError("请先登录并选择一个翻译模型。");
     return undefined;
   }
-  let terms: string;
-  try { terms = normalizeGlossary(glossary.value); }
-  catch (e) {
-    glossaryError.textContent = e instanceof Error ? e.message : "请检查术语格式。";
-    glossaryError.hidden = false;
-    glossary.setAttribute("aria-invalid", "true");
-    glossary.focus();
+  const glossary = terms.normalized();
+  if (glossary === undefined) {
+    navigate("reading-settings");
+    terms.value.focus();
     return;
   }
+  const keep = currentStatus.capabilities?.includes("model") &&
+    !Array.from(required("connection-settings").querySelectorAll(".model-sheet input,.model-sheet select")).some(draft.edited) &&
+    !clearSavedKey && !apiKeyInput.value;
   const settings: SaveSettings = {
-    glossary: terms,
-    targetLanguage: isTargetLanguage(targetLanguage.value) ? targetLanguage.value : "zh-CN",
+    ...(keep ? {keepConnection:true as const} : {}),
+    ...(draft.edited(terms.value) ? {glossary,glossaryBase:currentStatus.settings.glossary ?? ""} : {}),
+    ...(draft.edited(parallelism) ? {parallelism:Number(parallelism.value)} : {}),
+    // A popup may have changed the language while this tab held a draft.
+    // Omit an untouched field so the Host keeps its latest value.
+    targetLanguage: isTargetLanguage(targetLanguage.value) && targetLanguage.value !== (currentStatus.settings.targetLanguage ?? "zh-CN")
+      ? targetLanguage.value : undefined,
     provider: selectedProvider === "custom" ? "custom" : "chatgpt",
     chatgptModel: modelSelect.value,
     chatgptReasoningEffort: normalizeReasoningChoice(chatgptReasoningSelect.value),
@@ -382,144 +218,59 @@ function settingsSnapshot(): SaveSettings | undefined {
 }
 
 async function saveSnapshot(settings: SaveSettings): Promise<boolean> {
-  const response = await host<HostStatus>({ type: "settings.save", settings });
+  const response = await saveWithTerms(settings,currentStatus);
+  if (!response) return false;
   if (!response.ok) {
+    if (response.error.code === "GLOSSARY_CHANGED") navigate("reading-settings");
+    if (response.error.code === "INVALID_CONFIG") navigate("connection-settings");
     handleHostFailure(response.error);
     return false;
   }
   render(response.result);
-  showNotice("设置已保存。");
   return true;
 }
 
-async function save(): Promise<boolean> {
+async function submit(action: "save" | "test") {
+  draft.syncKey();
   const settings = settingsSnapshot();
-  if (!settings) return false;
-  const mutation = beginMutation("save");
-  if (!mutation) return false;
+  if (!settings) return;
+  const mutation = lock.begin(action);
+  if (!mutation) return;
   showError();
   showNotice();
   try {
-    return await saveSnapshot(settings);
-  } finally {
-    finishMutation(mutation);
-  }
-}
+    if (draft.dirty && !(await saveSnapshot(settings))) return;
+    if (action === "save") return showNotice("设置已保存", "brief");
 
-async function login(newAccount: boolean): Promise<void> {
-  const mutation = beginMutation("login", true);
-  if (!mutation) return;
-  const attempt = ++loginAttempt;
-  loginPending = true;
-  cancelLoginButton.hidden = false;
-  showError();
-  showNotice("请在新打开的页面中完成授权。你可以随时取消。");
-  try {
-    const response = await host<HostStatus>({ type: "auth.login", newAccount });
-    if (attempt !== loginAttempt) return;
-    loginPending = false;
-    cancelLoginButton.hidden = true;
-    if (!response.ok) {
-      showNotice();
-      handleHostFailure(response.error);
-      return;
-    }
-    render(response.result);
-    await refreshModels();
-    if (currentStatus) showNotice("ChatGPT 登录已完成。");
+    draft.setTesting(true);
+    const response = await host<{ text: string }>({ type: "connection.test" });
+    if (!response.ok) return handleHostFailure(response.error);
+    const sample = response.result.text.trim();
+    showNotice(sample && sample.length <= 100 ? `连接正常 · ${sample}` : "连接正常", "sample");
   } finally {
-    finishMutation(mutation);
+    if (action === "test") draft.setTesting(false);
+    lock.finish(mutation);
   }
 }
 
 for (const radio of document.querySelectorAll<HTMLInputElement>("input[name='provider']")) {
   radio.addEventListener("change", () => {
-    if (activeMutation) return;
+    if (lock.busy) return;
     required<HTMLElement>("chatgpt-section").hidden = radio.value !== "chatgpt";
     required<HTMLElement>("custom-section").hidden = radio.value !== "custom";
+    if (radio.value === "chatgpt") void refreshModels();
   });
 }
-modelSelect.addEventListener("change", () => {
-  if (activeMutation) return;
-  updateChatgptReasoning("auto");
-  modelStatus.textContent = "已切换模型；思考强度恢复为速度优先。";
-});
-required<HTMLButtonElement>("save").addEventListener("click", () => void save());
-testButton.addEventListener("click", async () => {
-  const settings = settingsSnapshot();
-  if (!settings) return;
-  const mutation = beginMutation("test");
-  if (!mutation) return;
-  showError();
-  showNotice();
-  try {
-    if (!(await saveSnapshot(settings))) return;
-    showNotice("正在执行一条短翻译测试…");
-    const response = await host<{ text: string }>({ type: "connection.test" });
-    if (!response.ok) { showNotice(); handleHostFailure(response.error); }
-    else showNotice(`连接正常：${response.result.text}`);
-  } finally {
-    finishMutation(mutation);
-  }
-});
-loginButton.addEventListener("click", () => void login(false));
-loginNewButton.addEventListener("click", () => void login(true));
-cancelLoginButton.addEventListener("click", async () => {
-  const mutation = replaceLoginWithCancel();
-  if (!mutation) return;
-  loginAttempt += 1;
-  loginPending = false;
-  cancelLoginButton.hidden = true;
-  try {
-    const response = await host<unknown>({ type: "auth.cancel" });
-    if (!response.ok) handleHostFailure(response.error);
-    else { await refreshStatus(); showNotice("登录已取消。"); }
-  } finally {
-    finishMutation(mutation);
-  }
-});
-logoutButton.addEventListener("click", async () => {
-  const mutation = beginMutation("logout");
-  if (!mutation) return;
-  try {
-    const response = await host<{ revoked: boolean }>({ type: "auth.logout" });
-    if (!response.ok) handleHostFailure(response.error);
-    else { await refreshStatus(); showNotice(response.result.revoked ? "已退出登录。" : "本地凭证已清除，远端撤销状态未确认。"); }
-  } finally {
-    finishMutation(mutation);
-  }
-});
-profileSelect.addEventListener("change", async () => {
-  const selected = profileSelect.value;
-  const previous = currentStatus?.auth.profile?.id ?? "";
-  if (!selected) return;
-  const mutation = beginMutation("profile");
-  if (!mutation) {
-    profileSelect.value = previous;
-    return;
-  }
-  try {
-    const response = await host<HostStatus>({ type: "auth.select", profileId: selected });
-    if (!response.ok) {
-      profileSelect.value = previous;
-      handleHostFailure(response.error);
-    } else {
-      render(response.result);
-      await refreshModels();
-    }
-  } finally {
-    finishMutation(mutation);
-  }
-});
-refreshModelsButton.addEventListener("click", () => void refreshModels());
+required<HTMLButtonElement>("save").addEventListener("click", () => void submit("save"));
+testButton.addEventListener("click", () => void submit("test"));
 retryHostButton.addEventListener("click", async () => {
   if (retryPending) return;
   retryPending = true;
   retryHostButton.disabled = true;
   retryHostButton.textContent = "检测中…";
-  showNotice("正在检测本地辅助程序…");
+  showNotice();
   try {
-    if (await refreshStatus()) showNotice("本地辅助程序已连接。");
+    if (await refreshStatus()) showNotice("本地程序已连接", "brief");
     else showNotice();
   } finally {
     retryPending = false;
@@ -527,38 +278,69 @@ retryHostButton.addEventListener("click", async () => {
     retryHostButton.textContent = "重新检测";
   }
 });
-required<HTMLButtonElement>("ack-plan-welcome").addEventListener("click", async () => {
-  planWelcomeAcknowledged = true;
-  await chrome.storage.local.set({ planUsageNoticeAcknowledged: true });
-  planWelcome.close();
-});
 required<HTMLButtonElement>("clear-key").addEventListener("click", () => {
   clearSavedKey = true;
   apiKeyInput.value = "";
   apiKeyInput.placeholder = "保存后删除已存 Key";
-  keySummary.textContent = "将清除已保存的 Key";
+  keySummary.textContent = "保存后清除";
+  draft.syncKey();
 });
 apiKeyInput.addEventListener("input", () => {
-  if (apiKeyInput.value) { clearSavedKey = false; keySummary.textContent = "将保存新 Key"; }
+  if (apiKeyInput.value) { clearSavedKey = false; apiKeyInput.placeholder = currentStatus?.settings.hasApiKey ? "已保存" : "可选"; }
+  keySummary.textContent = apiKeyInput.value ? "将保存新 Key"
+    : currentStatus?.settings.hasApiKey ? "已保存 Key" : "未保存 Key";
 });
 baseUrlInput.addEventListener("input", updateEndpointPreview);
 
+const switched = "连接已切换，请撤销旧连接的修改。";
+watchEndpoint(syncLatest);
+async function syncLatest() {
+  if (lock.busy || retryPending || document.querySelector("dialog[open]")) return;
+  const previous = currentStatus;
+  const latest = await host<HostStatus>({ type: "status" });
+  if (previous !== currentStatus || lock.busy || retryPending) return;
+
+  if (!previous) {
+    if (latest.ok) render(latest.result);
+    return;
+  }
+  if (!latest.ok && !previous.direct) return;
+  const changed = !latest.ok || changedEndpoint(previous, latest.result);
+  if (changed && draft.dirty) {
+    endpointChanged = true;
+    showError(switched);
+    return;
+  }
+  if (changed) {
+    await refreshStatus();
+    return;
+  }
+  if (endpointChanged) showError();
+  endpointChanged = false;
+  if (latest.ok) syncModelFields(previous, latest.result.settings, draft, catalog, terms);
+}
+
+window.addEventListener("keydown", event => {
+  if ((!event.metaKey && !event.ctrlKey) || event.key.toLowerCase() !== "s" || event.altKey
+    || event.isComposing || hostControls.hidden || hostControls.disabled || document.querySelector("dialog[open]")) return;
+  event.preventDefault();
+  if (draft.dirty && !lock.busy && !event.repeat) void submit("save");
+});
+hostControls.addEventListener("input", () => {
+  if (lock.busy) return;
+  showNotice();
+  if (endpointChanged && !draft.dirty) void refreshStatus();
+  else showError(endpointChanged ? switched : "");
+});
+required("quick-key").textContent = /Mac/.test(navigator.platform) ? "⌥ T" : "Alt + T";
+localOptions(() => lock.busy || draft.dirty, showError, async () => {
+  navigate("connection-settings");
+  document.body.classList.remove("direct");
+  await refreshStatus();
+});
+initializeSiteList();
+initializeCaptionOptions();
+void renderShortcuts();
 initializeTranslationStyle();
 initializeTranslationCache();
-void refreshStatus();
-
-
-// Keep the selected section visible in the side navigation during keyboard or pointer scrolling.
-const links = document.querySelectorAll<HTMLAnchorElement>(".settings-nav a");
-function updateActiveSection() {
-  const active = [...links].filter(link => (document.querySelector(link.hash)?.getBoundingClientRect().top ?? Infinity) <= 120);
-  const selected = window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2
-    ? links[links.length - 1] : active.at(-1) ?? links[0];
-  for (const link of links) {
-    if (link === selected) link.setAttribute("aria-current", "location");
-    else link.removeAttribute("aria-current");
-  }
-}
-window.addEventListener("scroll", updateActiveSection, { passive: true });
-window.addEventListener("resize", updateActiveSection);
-updateActiveSection();
+void refreshStatus().then(ready => { if (ready) void terms.receive(() => draft.dirty || lock.busy); });

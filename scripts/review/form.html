@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>译文对读 · Folio</title>
+<style>
+:root{color-scheme:light dark;--bg:#f4f6f3;--sheet:#fcfdfb;--ink:#192e30;--muted:#54696a;--line:#dee5e0;--accent:#0c6860;--pale:#dff1eb;--warm:#944715;--tint:#f7eee0;--book:Georgia,"Songti SC","Noto Serif CJK SC",serif}
+@media(prefers-color-scheme:dark){:root{--bg:#131e1f;--sheet:#1d2b2c;--ink:#f2f6f3;--muted:#a9bfba;--line:#344747;--accent:#86dbc8;--pale:#244e4a;--warm:#efcfa8;--tint:#473729}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+main,header{max-width:1056px;margin:0 auto;padding:0 clamp(15px,4vw,42px)}
+main{padding-bottom:80px}
+header,.row,.controls,nav,.brand,.label,.metrics{display:flex;align-items:center;gap:10px}
+header,nav,.row{justify-content:space-between}
+header{padding-block:20px;flex-wrap:wrap}
+.brand{font-weight:600;letter-spacing:-1px;font-size:21px}
+.brand i{width:10px;height:18px;position:relative;transform:skewY(-24deg);border-radius:2px;background:var(--accent);margin:0 9px 0 2px;box-shadow:5px 0 color-mix(in srgb,var(--accent) 46%,transparent),10px 0 color-mix(in srgb,var(--accent) 20%,transparent)}
+.brand span{font:500 14px/20px -apple-system,"PingFang SC",system-ui;letter-spacing:.02em;margin-left:4px;border-left:1px solid var(--line);padding-left:15px;color:var(--muted)}
+button,label,summary{cursor:pointer;touch-action:manipulation}
+button,select,textarea{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);padding:8px 12px;border-radius:10px;min-height:42px}
+button{font-weight:500;white-space:nowrap;transition:background .15s}
+button:hover:not(:disabled),button[aria-pressed=true]{background:var(--pale);color:var(--accent);border-color:transparent}
+button[aria-pressed=true]{box-shadow:inset 0 0 0 1px var(--accent)}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button.accent{background:var(--accent);color:var(--sheet);border:0;font-weight:600;padding-inline:18px}
+select{background:var(--sheet);max-width:100%;padding-inline:9px}
+progress{appearance:none;width:100%;display:block;height:2px;margin-bottom:24px;accent-color:var(--accent)}
+progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--accent)}
+nav{flex-wrap:wrap;gap:12px;position:sticky;top:0;z-index:1;background:var(--bg);padding-block:6px}
+html{scroll-padding-top:72px}
+small,summary,#count,#status{color:var(--muted);font-size:13px}
+#page,#count{font-variant-numeric:tabular-nums}
+#page{font-weight:500;text-align:center;min-width:64px}
+button.arrow{font-size:20px;width:44px;padding:0 10px;line-height:1}
+.source{padding:25px 3px 24px;overflow-wrap:anywhere}
+h1{font-weight:500;color:var(--accent);font-size:13px;margin:0}
+p{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+#source{font:400 clamp(19px,2.35vw,24px)/1.55 var(--book);margin:11px 0}
+#previous{padding-top:10px;color:var(--muted);font:16px/1.6 var(--book)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+article{display:flex;flex-direction:column;min-width:0;gap:17px;background:var(--sheet);border-radius:18px;border:1px solid var(--line);padding:clamp(16px,3vw,26px)}
+article.chosen{border-color:var(--accent)}
+h2{font:500 23px/1.1 var(--book);margin:0;color:var(--accent)}
+article p{flex:1;font:400 20px/1.85 var(--book)}
+article p:empty::after{content:"未返回译文";color:var(--warm);font:15px/1.6 system-ui}
+label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:13px;min-height:42px}
+input{margin:0;width:17px;height:17px;accent-color:var(--accent)}
+label:has(input:checked){color:var(--accent)}
+article label:has(input:checked){color:var(--warm)}
+.metrics label:has(option:not([value=""]):checked){color:var(--accent)}
+code{font:400 .75em/1.6 ui-monospace,monospace;background:var(--pale);padding:2px 4px;border-radius:4px;white-space:normal}
+.metrics{padding-top:10px;border-top:1px solid var(--line);justify-content:space-between;gap:4px;flex-wrap:wrap}
+.metrics select{font-size:14px;min-height:36px}
+#choice{display:flex;gap:8px;flex-wrap:wrap;margin:22px 0 14px}
+#choice button{flex:1;min-height:46px}
+textarea{width:100%;resize:vertical;min-height:60px;padding:12px 14px;line-height:1.6}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:3px}
+footer{margin-top:12px}footer details{min-width:0}footer .row{align-items:baseline}
+footer summary{padding:10px 0}
+footer p{font-size:13px;color:var(--muted);line-height:1.9;margin-block:10px}
+#status{margin-left:auto}
+[hidden]{display:none!important}
+@media(max-width:760px){.pair{grid-template-columns:1fr;gap:12px}article{gap:10px}.source{padding-top:15px}.controls{gap:6px}header{padding-block:13px}.brand span{display:none}#choice{gap:6px;margin:15px 0}#choice button{font-size:14px;padding:8px}article p{font-size:18px}}
+@media(max-width:420px){progress{margin-bottom:14px}.brand{font-size:19px}button.accent{padding-inline:11px}#count{font-size:12px}#page{min-width:49px}.arrow{max-width:38px}nav{gap:4px}nav .controls{gap:4px}nav .controls:last-child{margin-left:auto}nav select{width:68px;padding-inline:5px}nav label{font-size:12px;gap:3px}.metrics label{gap:4px}.metrics select{padding-inline:5px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<header>
+  <div class="brand"><i aria-hidden="true"></i>Folio<span>译文对读</span></div>
+  <div class="controls"><span id="count"></span><button type="button" id="save" class="accent">保存评审</button></div>
+</header>
+<main>
+  <progress id="progress" aria-label="已评"></progress>
+  <nav aria-label="选择段落">
+    <div class="controls"><select id="genre" aria-label="题材"></select><label><input type="checkbox" id="todo">未评</label></div>
+    <div class="controls"><button id="prev" class="arrow" aria-label="上一句">←</button><span id="page"></span><button id="next" class="arrow" aria-label="下一句">→</button></div>
+  </nav>
+  <section class="source"><h1 id="title"></h1><p lang="en" id="source"></p><details id="context"><summary>前文</summary><p lang="en" id="previous"></p></details></section>
+  <div class="pair" id="pair"></div>
+  <div id="choice" role="group" aria-label="更喜欢哪一版"></div>
+  <textarea id="note" aria-label="备注" placeholder="备注" maxlength="2000" rows="1"></textarea>
+  <footer>
+    <div class="row"><details id="help"><summary>评分与来源</summary><p>每句的左右顺序都经过随机分配。先读原文，需要时展开前文。信看是否准确完整，达看是否自然通顺，雅看语气与文体是否合适。各项可选 0 至 5 分，0 分表示缺译，5 分最好。否定、条件、数字或人物关系译反，勾选严重误译。</p><p>在本页评阅，不发送数据。关闭前点「保存评审」下载记录。用「继续评审」可以重新载入。按左右方向键切换题目。</p><p id="credits"></p></details><button id="import">继续评审</button><input id="file" type="file" accept="application/json,.json" hidden></div>
+    <p id="status" role="status"></p>
+  </footer>
+</main>
+<script id="samples" type="application/json">__DATA__</script>
+<script>
+__SCRIPT__
+</script>
+</html>

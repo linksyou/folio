@@ -1,13 +1,19 @@
+import { textDigest } from "../shared/text-digest.js";
+import type { TranslationContext } from "../shared/translation-context.js";
 import { AppError } from "../shared/errors.js";
 import { MAX_BATCH_CHARACTERS, TRANSLATION_PROMPT_VERSION, type TextBlock, type Translation, type TranslationPriority } from "../shared/protocol.js";
 import { TranslationCache } from "./translation-cache.js";
-import { preservesProtectedText } from "../shared/protected-text.js";
+import { preservesWebLayout } from "../shared/protected-text.js";
 import { cacheDocumentUrl } from "./cache-document-url.js";
 
 export interface TranslationReuseRequest {
+  contexts?: TranslationContext[];
   jobId: string;
   batchId: string;
   settingsRevision: string;
+  cacheRevision?: string;
+  /** Read as individual passages. A miss must never send a grouped prompt. */
+  lookupRevisions?: (string | undefined)[];
   origin: string;
   url: string;
   blocks: TextBlock[];
@@ -15,10 +21,11 @@ export interface TranslationReuseRequest {
   enabled?: boolean;
   priority?: TranslationPriority;
   anchorFragment?: boolean;
+  verifyCache?(): Promise<void>;
 }
 
 export interface TranslationReuseProvider {
-  translate(request: { jobId: string; batchId: string; settingsRevision: string; blocks: TextBlock[]; priority?: TranslationPriority }, onProgress: (translations: Translation[]) => void): Promise<Translation[]>;
+  translate(request: { context?: TranslationContext; jobId: string; batchId: string; settingsRevision: string; blocks: TextBlock[]; priority?: TranslationPriority }, onProgress: (translations: Translation[]) => void): Promise<Translation[]>;
   cancel(jobId: string, batchId: string): void | Promise<void>;
 }
 
@@ -43,6 +50,8 @@ interface Consumer {
 }
 
 interface WorkItem {
+  layout?: string;
+  context?: TranslationContext;
   key: string;
   shareKey: string;
   origin: string;
@@ -128,24 +137,39 @@ export class TranslationReuse {
 
   private async prepare(consumer: Consumer): Promise<void> {
     const request = consumer.request;
-    const keys = await Promise.all(request.blocks.map(async (block) => {
-      const input = JSON.stringify([request.origin, cacheDocumentUrl(request.url, request.anchorFragment), request.settingsRevision, TRANSLATION_PROMPT_VERSION, block.text]);
-      const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
-      return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+    // A paragraph may be first, last or alone after a jump or a reload.
+    // Its own preceding sentences are stable across all three schedules.
+    const keys = await Promise.all(request.blocks.map(async (block, index) => {
+      const input = JSON.stringify([request.origin, cacheDocumentUrl(request.url, request.anchorFragment), request.lookupRevisions?.[index] ?? request.cacheRevision ?? request.settingsRevision, TRANSLATION_PROMPT_VERSION, block.text, block.layout, request.contexts?.[index]]);
+      return textDigest(input);
     }));
     if (consumer.ended) return;
+    if (request.lookupRevisions) {
+      // Keep the consumer registered across both waits. A concurrent clear,
+      // configuration change or cancellation invalidates the entire read.
+      const entries = consumer.persist && !request.force ? await this.cache.getMany(keys) : new Map<string,string>();
+      const full = keys.every(key => entries.has(key));
+      if (full && !consumer.ended) await request.verifyCache?.();
+      if (consumer.ended) return;
+      const valid = full && this.enabled && consumer.epoch === this.epoch(request.origin);
+      consumer.ended = true;
+      this.forgetConsumer(consumer);
+      consumer.resolve(valid ? request.blocks.map(({id},i) => ({ id, text: entries.get(keys[i])! })) : []);
+      return;
+    }
     const created: WorkItem[] = [];
     for (const [index, block] of request.blocks.entries()) {
       if (consumer.ended) return;
       const key = keys[index];
       const domain = request.force ? ["force", request.jobId] : consumer.persist ? ["shared"] : ["ephemeral", request.jobId];
-      const shareKey = JSON.stringify([consumer.epoch, domain, key]);
+      const shareKey = JSON.stringify([consumer.epoch, domain, request.settingsRevision, key]);
       let item = this.inFlight.get(shareKey);
       if (!item) {
         const version = ++this.sequence;
         // Item ids only need to be unique within this provider group. Short ids
         // reduce generated tokens before the first text in a structured stream.
-        item = { key, shareKey, origin: request.origin, text: block.text, id: String(created.length + 1), version, subscribers: new Map() };
+        item = { key, shareKey, origin: request.origin, text: block.text, layout: block.layout, context: request.contexts?.[index],
+          id: String(created.length + 1), version, subscribers: new Map() };
         this.inFlight.set(shareKey, item);
         created.push(item);
       }
@@ -161,6 +185,17 @@ export class TranslationReuse {
     const cachedEntries = consumer.persist && !request.force
       ? await this.cache.getMany(created.filter(item => item.text.length <= MAX_BATCH_CHARACTERS).map(item => item.key))
       : new Map<string, string>();
+    // The host already validates live translations before and after dispatch.
+    // A cache-only reply has no such trip. Check its identity before any paint.
+    if (cachedEntries.size && request.verifyCache) {
+      try { await request.verifyCache(); }
+      catch (error) {
+        for (const item of created) {
+          for (const subscriber of [...item.subscribers.keys()]) this.failConsumer(subscriber, error);
+        }
+        return;
+      }
+    }
     await Promise.all(created.map(async (item) => {
       const cached = cachedEntries.get(item.key);
       if (!item.subscribers.size) return;
@@ -190,8 +225,8 @@ export class TranslationReuse {
       if (!group.active) throw this.cancelled();
       return this.provider.translate({
         jobId: group.jobId, batchId: group.batchId, settingsRevision: request.settingsRevision,
-        priority: request.priority,
-        blocks: active.map((item) => ({ id: item.id, text: item.text })),
+        priority: request.priority, context: active[0].context,
+        blocks: active.map((item) => ({ id: item.id, text: item.text, ...(item.layout && { layout: item.layout }) })),
       }, (translations) => this.receiveProgress(group, translations));
     }).then(
       (translations) => this.completeGroup(group, translations),
@@ -225,7 +260,7 @@ export class TranslationReuse {
       return;
     }
     const result = new Map(translations.map((translation) => [translation.id, translation.text]));
-    if (group.items.some(item => !preservesProtectedText(item.text, result.get(item.id)!))) {
+    if (group.items.some(item => !preservesWebLayout(item.text, result.get(item.id)!, item.layout))) {
       this.failGroup(group, new AppError("INVALID_RESPONSE", "译文未保留受保护内容，请重试。"));
       return;
     }

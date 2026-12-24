@@ -1,15 +1,14 @@
-import { LANGUAGES } from "../shared/languages.js";
-import { summarizePerformance, type PerformanceTrace, type Metric } from "../shared/performance-report.js";
-import { DISPLAY_STORAGE_KEY, resolveDisplayMode, saveDisplayMode } from "./display-settings.js";
-import type { ConnectionPreparation, ExtensionRequest, HostStatus, PageAction, PageState, VideoStatus, Result } from "../shared/protocol.js";
+import { required, announce, send } from "./ui.js";
+import { popupVideo } from "./popup-video.js";
+import { diagnosticsPanel } from "./popup-diagnostics.js";
+import { modelChoice } from "./popup-model.js";
+import { siteControls } from "./popup-site.js";
+import { popupDisplay } from "./popup-display.js";
+import { LANGUAGES, isTargetLanguage, type TargetLanguage } from "../shared/languages.js";
+import type { ConnectionPreparation, HostStatus, PageAction, PageState } from "../shared/protocol.js";
 import type { SiteStatus } from "./site-rules.js";
+import { popupFeed } from "./page-feed.js";
 import { pageError, pageFeedback } from "../shared/page-feedback.js";
-
-function required<T extends HTMLElement>(id: string): T {
-  const element = document.getElementById(id);
-  if (!element) throw new Error(`Missing element: ${id}`);
-  return element as T;
-}
 
 const connectionSummary = required<HTMLParagraphElement>("connection-summary");
 const connectionPreparation = required<HTMLParagraphElement>("connection-preparation");
@@ -22,32 +21,26 @@ const startButton = required<HTMLButtonElement>("start");
 const stopButton = required<HTMLButtonElement>("stop");
 const retryButton = required<HTMLButtonElement>("retry");
 const restoreButton = required<HTMLButtonElement>("restore");
+const polishButton = required<HTMLButtonElement>("polish");
 const retranslateButton = required<HTMLButtonElement>("retranslate");
-const autoTranslate = required<HTMLInputElement>("auto-translate");
-const siteSummary = required<HTMLParagraphElement>("site-summary");
-const siteHelp = required<HTMLParagraphElement>("site-help");
-const bilingual = required<HTMLInputElement>("bilingual");
-const captions = required<HTMLInputElement>("captions");
-const videoInfo = required<HTMLParagraphElement>("video-info");
-const more = required<HTMLDetailsElement>("more");
-const metrics = required<HTMLParagraphElement>("metrics");
+const language = required<HTMLSelectElement>("target-language");
+const languageNotice = required<HTMLParagraphElement>("language-notice");
+for (const [value, { label }] of Object.entries(LANGUAGES)) language.add(new Option(label, value));
+let savedLanguage: TargetLanguage | undefined;
+let changingLanguage = false;
 let currentSite: SiteStatus | undefined;
-let sitePending = false;
+const video = popupVideo(() => currentSite, syncLanguageControl, chineseError);
+
 let hostRevision = 0;
 let preparationExpiry: ReturnType<typeof setTimeout> | undefined;
 let currentPageState: PageState | undefined;
 let pageRevision = 0;
 let pollPending = false;
 let actionPending = false;
-const errors = { page: "", host: "", status: "", site: "", mode: "", reader: "" };
+const errors = { language: "", page: "", host: "", status: "", site: "", mode: "", reader: "" };
 
 function chineseError(error: { code: string; message: string }): string {
   return pageError(error).message;
-}
-
-// Polling should not make screen readers announce an unchanged status.
-function announce(node: HTMLElement, message: string) {
-  if (node.textContent !== message) node.textContent = message;
 }
 
 function renderErrors(): void {
@@ -61,47 +54,103 @@ function setError(source: keyof typeof errors, message = ""): void {
   renderErrors();
 }
 
-async function send<T>(request: ExtensionRequest): Promise<Result<T>> {
-  try {
-    return (await chrome.runtime.sendMessage(request)) as Result<T>;
-  } catch {
-    return { ok: false, error: { code: "EXTENSION_ERROR", message: "扩展连接中断，请重试。" } };
+const display = popupDisplay(message => setError("mode",message));
+const diagnostics = diagnosticsPanel(message => setError("host", message));
+const model = modelChoice(() => void loadHost());
+const sites = siteControls(site => {
+  currentSite = site;
+  if (!site.supported) setError("status");
+  video.available();
+  if (currentPageState) renderPage(currentPageState);
+  else if (!site.supported || site.blocked) {
+    startButton.disabled = true;
+    startButton.classList.toggle("long", !site.blocked);
+    startButton.textContent = site.blocked ? "本站已停用" : "请打开普通网页";
   }
+}, message => setError("site", message), action => pageAction(action, action === "start"));
+
+let feedSequence = 0;
+const feed = popupFeed(state => {
+  feedSequence++;
+  setError("status");
+  if (!state.error) setError("page");
+  renderPage(state);
+});
+
+function languageChanged(state?: PageState) {
+  return !!(savedLanguage && state?.targetLanguage && state.targetLanguage !== savedLanguage && state.total
+    && state.status !== "running");
 }
+
+let languageShortcut = false;
+let direct = false;
+function syncLanguageControl() {
+  model.busy(changingLanguage || actionPending || currentPageState?.status === "running" || video.toggle.checked);
+  language.disabled = !languageShortcut || !savedLanguage || changingLanguage || actionPending || currentPageState?.status === "running" || video.toggle.checked;
+}
+
+language.addEventListener("change", async () => {
+  if (!languageShortcut || !savedLanguage || !isTargetLanguage(language.value) || changingLanguage || language.value === savedLanguage) return;
+  const targetLanguage = language.value;
+  changingLanguage = true;
+  hostRevision++;
+  syncLanguageControl();
+  startButton.disabled = true;
+  setError("language");
+  const response = await send<HostStatus>({ type: "host.request", direct, command: { type: "settings.language", targetLanguage } });
+  if (response.ok) savedLanguage = response.result.settings.targetLanguage ?? "zh-CN";
+  else setError("language", "未能切换语言。" + chineseError(response.error));
+  language.value = savedLanguage;
+  changingLanguage = false;
+  syncLanguageControl();
+  if (currentPageState) renderPage(currentPageState);
+  else startButton.disabled = currentSite?.supported === false;
+});
 
 function renderPage(state: PageState): void {
   const previous = currentPageState;
   currentPageState = state;
   const feedback = pageFeedback(state);
+  const changed = languageChanged(state);
+  syncLanguageControl();
+  languageNotice.hidden = !changed;
+  if (changed) announce(languageNotice, "当前译文 · " + LANGUAGES[state.targetLanguage!].label);
   statusMessage.hidden = !feedback.problem && (feedback.working || state.status === "idle" || !!state.completed);
-  announce(statusMessage, feedback.message);
+  const reason = state.error && !feedback.working ? pageError(state.error).message : feedback.message;
+  announce(statusMessage, reason === errors.page || reason === errors.host ? "" : reason);
   statusMessage.classList.toggle("problem", feedback.problem);
-  announce(progressText, feedback.progress);
+  const translatable = Math.max(state.completed, state.total - (state.skipped ?? 0));
+  announce(progressText, `${state.completed} / ${translatable}`);
   const ratio = state.total ? Math.round(((state.completed + (state.skipped ?? 0)) / state.total) * 100) : 0;
-  progressBar.style.width = `${ratio}%`;
-  progressText.hidden = !state.total || (feedback.problem && !feedback.working && state.completed > 0);
+  progressBar.style.transform = `scaleX(${ratio / 100})`;
+  progressText.hidden = changed || !translatable || !feedback.working && (feedback.problem || !feedback.remaining);
   progressBar.parentElement!.hidden = !feedback.working || !state.total;
-  stopButton.parentElement!.hidden = !feedback.stoppable && state.total === 0 && !feedback.settings;
+  retryButton.parentElement!.hidden = state.total === 0 && !feedback.settings;
   stopButton.hidden = !feedback.stoppable || feedback.primary === "stop";
   stopButton.disabled = actionPending;
-  stopButton.textContent = "停止持续翻译";
   retryButton.hidden = !feedback.settings || feedback.working;
   retryButton.textContent = feedback.retryLabel;
   retryButton.disabled = feedback.working || actionPending;
+  announce(restoreButton, feedback.problem && !feedback.working && !state.completed ? "取消" : "恢复原文");
   restoreButton.disabled = state.total === 0 || actionPending;
-  restoreButton.hidden = feedback.primary === "restore" || state.total === 0;
-  startButton.disabled = actionPending || currentSite?.supported === false;
-  announce(startButton, currentSite?.supported === false ? "请打开普通网页" : feedback.label);
-  retranslateButton.disabled = feedback.working || actionPending;
+  restoreButton.hidden = (!changed && feedback.primary === "restore") || state.total === 0;
+  startButton.disabled = changingLanguage || actionPending || currentSite?.supported === false || !!currentSite?.blocked;
+  startButton.dataset.action = changed ? "start" : feedback.primary;
+  const label = changed ? "重新翻译" : feedback.label;
+  const action = currentSite?.supported === false ? "请打开普通网页" : currentSite?.blocked ? "本站已停用" : label;
+  startButton.classList.toggle("long", action.length > 6);
+  announce(startButton, action);
+  polishButton.disabled = retranslateButton.disabled = feedback.working || actionPending || !!currentSite?.blocked;
   retranslateButton.parentElement!.hidden = state.total === 0;
-  if (more.open && (state.status === "running" || previous?.status !== state.status ||
-    previous?.completed !== state.completed || previous?.failed !== state.failed)) void showMetrics();
+  if (previous?.status !== state.status ||
+    previous?.completed !== state.completed || previous?.failed !== state.failed) diagnostics.refresh(state.status === "running");
 }
 
 async function pageAction(action: PageAction, userInitiated = true): Promise<void> {
   if (userInitiated && actionPending) return;
   if (!userInitiated && (pollPending || actionPending)) return;
   const revision = userInitiated ? ++pageRevision : pageRevision;
+  const initialFeed = feedSequence;
   if (userInitiated) {
     actionPending = true;
     if (currentPageState) renderPage(currentPageState);
@@ -110,7 +159,7 @@ async function pageAction(action: PageAction, userInitiated = true): Promise<voi
   if (userInitiated) setError("page");
   try {
     const response = await send<PageState>({ type: "page.action", action,
-      ...(userInitiated && ["start", "retry", "retranslate"].includes(action) ? { clickedAtEpochMs: Date.now() } : {}),
+      ...(userInitiated && ["start", "retry", "retranslate", "polish"].includes(action) ? { clickedAtEpochMs: Date.now() } : {}),
     });
     if (revision !== pageRevision) return;
     if (!response.ok) {
@@ -123,6 +172,8 @@ async function pageAction(action: PageAction, userInitiated = true): Promise<voi
       return;
     }
     setError(errorSource);
+    if (response.result.status !== "idle") void feed.follow();
+    if (initialFeed !== feedSequence) return;
     if (!response.result.error) setError("page");
     renderPage(response.result);
   } finally {
@@ -134,24 +185,36 @@ async function pageAction(action: PageAction, userInitiated = true): Promise<voi
 }
 
 async function loadHost(): Promise<void> {
+  if (changingLanguage) return;
   const revision = ++hostRevision;
   clearTimeout(preparationExpiry);
   connectionPreparation.hidden = true;
   const response = await send<HostStatus>({ type: "host.request", command: { type: "status" } });
   if (revision !== hostRevision) return;
-  await loadMode(response.ok ? response.result.settings.displayMode : undefined);
-  if (revision !== hostRevision) return;
+  if (response.ok) void display.sync(response.result.settings.displayMode);
   if (!response.ok) {
+    polishButton.hidden = true;
+    model.render();
+    savedLanguage = undefined;
+    syncLanguageControl();
     connectionSummary.textContent = "本地连接不可用";
     usageRow.hidden = true;
     setError("host", chineseError(response.error));
     return;
   }
-  setError("host");
+  setError("host", response.result.needsLocalAccess ? "请在设置中重新授权本机直连" : "");
+  polishButton.hidden = !response.result.capabilities?.includes("context");
+  model.render(response.result);
+  direct = !!response.result.direct;
+  languageShortcut = response.result.protocolVersion >= 3;
+  language.title = languageShortcut ? "目标语言" : "请在设置中切换语言";
   const { settings, auth } = response.result;
-  required("target-language").textContent = LANGUAGES[settings.targetLanguage ?? "zh-CN"].label;
+  savedLanguage = settings.targetLanguage ?? "zh-CN";
+  language.value = savedLanguage;
+  syncLanguageControl();
+  if (currentPageState) renderPage(currentPageState);
   if (settings.provider === "custom") {
-    connectionSummary.textContent = `自定义 API · ${settings.customModel || "未选择模型"}`;
+    connectionSummary.textContent = `${direct ? "本机直连" : "自定义 API"} · ${settings.customModel || "未选择模型"}`;
   } else {
     const account = auth.profile?.label ?? "未登录";
     connectionSummary.textContent = `ChatGPT · ${account} · ${settings.chatgptModel || "未选择模型"}`;
@@ -180,107 +243,17 @@ async function prepareConnection(revision: number): Promise<void> {
   }
 }
 
-function renderSite(site: SiteStatus): void {
-  currentSite = site;
-  if (!site.supported) {
-    setError("status");
-    captions.disabled = startButton.disabled = true;
-    startButton.textContent = "请打开普通网页";
-  } else if (currentPageState) renderPage(currentPageState);
-  autoTranslate.checked = site.enabled;
-  autoTranslate.disabled = sitePending || !site.supported;
-  siteSummary.textContent = site.origin ?? "当前页面不可用";
-  siteHelp.textContent = !site.supported
-    ? "仅支持 HTTP/HTTPS 网页。"
-    : site.enabled
-      ? "打开新页或刷新时自动翻译。关闭开关会撤销权限。"
-      : site.permission
-        ? "自动翻译已关闭。Chrome 仍允许访问，可在扩展详情中撤销。"
-        : "授权后新页与刷新自动翻译，关闭即撤销权限。";
-}
-
-async function loadSite(): Promise<void> {
-  const response = await send<SiteStatus>({ type: "site.status" });
-  if (!response.ok) { setError("site", chineseError(response.error)); return; }
-  setError("site");
-  renderSite(response.result);
-}
-
-autoTranslate.addEventListener("change", () => {
-  const site = currentSite;
-  if (!site?.origin || !site.pattern || sitePending) return;
-  const enabled = autoTranslate.checked;
-  sitePending = true;
-  autoTranslate.disabled = true;
-  setError("site");
-  // Request directly in the user gesture, before any background round trip.
-  const permission = enabled ? chrome.permissions.request({ origins: [site.pattern] }) : Promise.resolve(true);
-  void permission.then(async (granted) => {
-    if (!granted) {
-      setError("site", "未获得此网站访问权限，自动翻译保持关闭。仍可手动翻译当前页。");
-      renderSite(site);
-      return;
-    }
-    const response = await send<SiteStatus>({ type: "site.set", origin: site.origin!, enabled });
-    if (!response.ok) {
-      setError("site", chineseError(response.error));
-      const latest = await send<SiteStatus>({ type: "site.status" });
-      renderSite(latest.ok ? latest.result : site);
-      return;
-    }
-    renderSite(response.result);
-    await pageAction(enabled ? "start" : "status", enabled);
-  }).catch(() => {
-    setError("site", "无法更新网站访问权限，请重新打开扩展后重试。");
-    renderSite(site);
-  }).finally(() => {
-    sitePending = false;
-    if (currentSite) renderSite(currentSite);
-  });
-});
-
 startButton.addEventListener("click", () => {
-  const action = currentPageState ? pageFeedback(currentPageState).primary : "start";
+  const action = currentPageState && !languageChanged(currentPageState) ? pageFeedback(currentPageState).primary : "start";
   if (action === "settings") void chrome.runtime.openOptionsPage();
   else void pageAction(action);
 });
+polishButton.onclick = () => void pageAction("polish");
 retranslateButton.addEventListener("click", () => void pageAction("retranslate"));
 stopButton.addEventListener("click", () => void pageAction("stop"));
 retryButton.addEventListener("click", () => void pageAction("retry"));
 restoreButton.addEventListener("click", () => void pageAction("restore"));
 required<HTMLButtonElement>("open-options").addEventListener("click", () => chrome.runtime.openOptionsPage());
-required<HTMLButtonElement>("export-diagnostics").addEventListener("click", () => {
-  void send<unknown>({ type: "diagnostics.get" }).then((response) => {
-    if (!response.ok) { setError("host", chineseError(response.error)); return; }
-    const url = URL.createObjectURL(new Blob([JSON.stringify(response.result, null, 2)], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "folio-performance.json";
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
-});
-
-let modeRevision = 0;
-async function loadMode(legacy?: unknown) {
-  const rev = ++modeRevision;
-  const mode = await resolveDisplayMode(legacy);
-  if (rev !== modeRevision) return;
-  bilingual.checked = mode === "bilingual";
-  bilingual.disabled = false;
-}
-chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && DISPLAY_STORAGE_KEY in changes) void loadMode();
-});
-bilingual.onchange = async () => {
-  bilingual.disabled = true;
-  ++modeRevision;
-  setError("mode");
-  try { await saveDisplayMode(bilingual.checked ? "bilingual" : "translation-only"); }
-  catch { setError("mode", "未能保存显示方式，请重试。"); }
-  finally { await loadMode(); }
-};
-
 const openReader = required<HTMLButtonElement>("open-reader");
 openReader.onclick = async () => {
   openReader.disabled = true;
@@ -290,60 +263,10 @@ openReader.onclick = async () => {
   finally { openReader.disabled = false; }
 };
 
-let videoRevision = 0;
-let videoPending = false;
-async function videoAction(action: "start" | "stop" | "status") {
-  if (action === "status" && (videoPending || currentSite?.supported === false)) return;
-  const rev = ++videoRevision;
-  if (action !== "status") videoPending = captions.disabled = true;
-  const result = await send<VideoStatus>({ type: "video.action", action });
-  if (rev !== videoRevision) return;
-  videoPending = false;
-  captions.disabled = currentSite?.supported === false;
-  const video = result.ok ? result.result : undefined;
-  captions.checked = video?.state === "waiting" || video?.state === "active";
-  let message = (!result.ok && action !== "status" ? chineseError(result.error) : video?.message) ?? "";
-  if (video?.shown && video.firstMs !== undefined) {
-    message += ` · 首条 ${video.firstMs} 毫秒 · ${video.readyOnTime ?? 0} / ${video.shown} 条已提前译好`;
-  }
-  announce(videoInfo, message);
-  videoInfo.hidden = !message;
-}
-captions.onchange = () => void videoAction(captions.checked ? "start" : "stop");
-
-function duration(value: Metric) {
-  if (value.ms === null) return value.status === "censored" ? "已中断" : "未记录";
-  return value.ms < 1000 ? `${Math.round(value.ms)} ms` : `${(value.ms / 1000).toFixed(2)} s`;
-}
-let metricsRevision = 0;
-async function showMetrics() {
-  if (!more.open) return;
-  const revision = ++metricsRevision;
-  try {
-    const reply = await send<PerformanceTrace>({ type: "diagnostics.get" });
-    if (revision !== metricsRevision || !more.open) return;
-    const jobId = reply.ok && reply.result.page?.findLast(e => e.stage === "session.start")?.jobId;
-    if (!reply.ok || !jobId) { metrics.hidden = true; return; }
-    const report = summarizePerformance(reply.result, { jobId });
-    const { clickToFirstVisible, clickToFirstScreen, firstScreen } = report.metrics;
-    const initial = report.reading.find(cohort => !cohort.fromScroll);
-    const first = clickToFirstVisible.ms !== null
-      ? `点击到首段 ${duration(clickToFirstVisible)} · 到首屏 ${duration(clickToFirstScreen)}`
-      : `首段 ${initial ? duration(initial.firstVisible) : "未记录"} · 首屏完成 ${duration(firstScreen)}`;
-    const count = report.coverage.totalRequests;
-    announce(metrics, first + (count === null ? "" : ` · ${count} 次请求`));
-    metrics.hidden = false;
-  } catch { if (revision === metricsRevision) metrics.hidden = true; }
-}
-more.ontoggle = () => {
-  void showMetrics();
-  if (more.open) requestAnimationFrame(() => more.scrollIntoView({ block: "nearest" }));
-};
-
-void Promise.all([pageAction("status", false), loadHost(), loadSite(), videoAction("status")]);
+void Promise.all([pageAction("status", false), loadHost(), sites.load(), video.status()]);
 const poll = window.setInterval(() => {
-  void pageAction("status", false);
-  if (captions.checked) void videoAction("status");
+  if (!feed.connected && currentSite?.supported !== false) void pageAction("status", false);
+  if (video.toggle.checked) void video.status();
 }, 750);
-window.addEventListener("focus", () => { void Promise.all([loadHost(), loadSite(), videoAction("status")]); });
-window.addEventListener("unload", () => { window.clearInterval(poll); clearTimeout(preparationExpiry); });
+window.addEventListener("focus", () => { void Promise.all([loadHost(), sites.load(), video.status()]); });
+window.addEventListener("pagehide", () => { feed.close(); window.clearInterval(poll); clearTimeout(preparationExpiry); });

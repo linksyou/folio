@@ -11,7 +11,7 @@ const bundle = await build({ entryPoints: ['tests/browser/dynamic-harness.ts'], 
   format: 'iife', platform: 'browser', target: 'chrome120', plugins: [{ name: 'source-tree', setup(build) {
     build.onResolve({ filter: /\/src\/extension\/page\/PageTranslator\.js$/ }, () => ({ path: resolve(source, 'src/extension/page/PageTranslator.ts') }));
   } }] });
-const browser = await chromium.launch({ channel: process.env.FOLIO_BROWSER_CHANNEL || undefined });
+const browser = await chromium.launch({ executablePath: process.env.FOLIO_BROWSER_EXECUTABLE, channel: process.env.FOLIO_BROWSER_CHANNEL || undefined });
 try {
   const context = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await context.newPage();

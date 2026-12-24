@@ -4,7 +4,7 @@ import type { TextBlock, Translation } from "../shared/protocol.js";
 type State = "start" | "itemOrEnd" | "item" | "key" | "colon" | "value" |
   "objectEnd" | "arrayEnd" | "end";
 
-/** A bounded, incremental parser for [{"id":"…","text":"…"}].
+/** A bounded, incremental parser for {"id":"…"} and legacy arrays.
  * Previews are never completion evidence: callers must validate the final JSON
  * and the provider terminal event separately. No repair, eval, or JSON regexes.
  */
@@ -22,7 +22,10 @@ export class TranslationPreviewParser {
   private escaped = false;
   private unicode?: string;
   private characters = 0;
-  private fenced = false;
+  private openingFence?: string;
+  private closingTicks = 0;
+  private object = false;
+  private row?: "[" | "{";
 
   constructor(blocks: TextBlock[]) {
     this.expected = new Set(blocks.map((block) => block.id));
@@ -31,10 +34,23 @@ export class TranslationPreviewParser {
   append(chunk: string): Translation[] | undefined {
     this.characters += chunk.length;
     if (this.characters > 1_048_576) this.invalid();
-    // Legacy fenced JSON remains acceptable to final parsing, but does not get
-    // speculative previews. Prompts explicitly request an unwrapped JSON array.
-    if (this.fenced) return;
     for (const character of chunk) {
+      // A markdown fence may be split at any character across SSE events.
+      // Consume only the envelope. Final JSON and terminal checks still apply.
+      if (this.openingFence !== undefined && this.openingFence !== "") {
+        if (character === "\n") {
+          if (!/^```(?:json)?[ \t\r]*$/i.test(this.openingFence)) this.invalid();
+          this.openingFence = "";
+        } else {
+          if (this.openingFence.length >= 64) this.invalid();
+          this.openingFence += character;
+        }
+        continue;
+      }
+      if (this.state === "end" && this.openingFence === "" && character === "`" && this.closingTicks < 3) {
+        this.closingTicks++;
+        continue;
+      }
       if (this.stringKind) {
         this.stringCharacter(character);
         continue;
@@ -42,7 +58,12 @@ export class TranslationPreviewParser {
       if (/^[\t\r\n ]$/.test(character)) continue;
       switch (this.state) {
         case "start":
-          if (character === "`") { this.fenced = true; return; }
+          if (character === "`" && this.openingFence === undefined) { this.openingFence = "`"; break; }
+          if (character === "{") {
+            this.object = true;
+            this.state = "key";
+            break;
+          }
           if (character !== "[") this.invalid();
           this.state = "itemOrEnd";
           break;
@@ -64,8 +85,23 @@ export class TranslationPreviewParser {
           this.beginString("value");
           break;
         case "objectEnd":
-          if (character === ",") { this.state = "key"; break; }
-          if (character !== "}" || !this.current?.id || !this.current.text?.trim()) this.invalid();
+          if (this.object) {
+            if (!this.current?.id || !this.current.text?.trim()) this.invalid();
+            this.latest.set(this.current.id, this.current.text);
+            this.current = undefined;
+            if (character === ",") this.state = "key";
+            else if (character === "}") this.state = "end";
+            else this.invalid();
+            break;
+          }
+          if (this.row === "[" && this.key === "id") {
+            if (character !== ",") this.invalid();
+            this.key = "text";
+            this.state = "value";
+            break;
+          }
+          if (this.row === "{" && character === ",") { this.state = "key"; break; }
+          if (character !== (this.row === "[" ? "]" : "}") || !this.current?.id || !this.current.text?.trim()) this.invalid();
           this.latest.set(this.current!.id!, this.current!.text!);
           this.current = undefined;
           this.state = "arrayEnd";
@@ -86,21 +122,24 @@ export class TranslationPreviewParser {
         if (safe.trim()) this.latest.set(this.current.id, safe);
       }
     }
-    if (![...this.latest].some(([id, text]) => this.emitted.get(id) !== text)) return;
-    this.emitted.clear();
-    const snapshot: Translation[] = [];
-    for (const id of this.expected) {
-      const text = this.latest.get(id);
-      if (text !== undefined) { this.emitted.set(id, text); snapshot.push({ id, text }); }
+    const changes: Translation[] = [];
+    for (const [id, text] of this.latest) {
+      if (this.emitted.get(id) === text) continue;
+      this.emitted.set(id, text);
+      changes.push({ id, text });
     }
-    return snapshot;
+    this.latest.clear();
+    return changes.length ? changes : undefined;
   }
 
   private beginItem(character: string): void {
-    if (character !== "{" || this.seen.size >= this.expected.size) this.invalid();
+    if ((character !== "{" && character !== "[") || (this.row && character !== this.row)
+      || this.seen.size >= this.expected.size) this.invalid();
+    this.row = character;
     this.current = {};
-    this.keys = new Set();
-    this.state = "key";
+    this.keys.clear();
+    this.key = this.row === "[" ? "id" : "";
+    this.state = this.row === "[" ? "value" : "key";
   }
 
   private beginString(kind: "key" | "value"): void {
@@ -129,9 +168,16 @@ export class TranslationPreviewParser {
     } else if (character === "\\") this.escaped = true;
     else if (character === '"') {
       if (this.stringKind === "key") {
-        if (!["id", "text"].includes(this.value) || this.keys.has(this.value)) this.invalid();
-        this.key = this.value;
-        this.keys.add(this.key);
+        if (this.object) {
+          if (!this.expected.has(this.value) || this.seen.has(this.value)) this.invalid();
+          this.seen.add(this.value);
+          this.current = { id: this.value };
+          this.key = "text";
+        } else {
+          if (!["id", "text"].includes(this.value) || this.keys.has(this.value)) this.invalid();
+          this.key = this.value;
+          this.keys.add(this.key);
+        }
         this.state = "colon";
       } else {
         if (this.key === "id") {
@@ -146,7 +192,7 @@ export class TranslationPreviewParser {
       if (character.charCodeAt(0) < 0x20) this.invalid();
       this.value += character;
     }
-    const limit = this.stringKind === "key" ? 4 : this.key === "id" ? 160 : 49_999;
+    const limit = this.stringKind === "key" ? (this.object ? 160 : 4) : this.key === "id" ? 160 : 49_999;
     if (this.value.length > limit) this.invalid();
   }
 
@@ -161,27 +207,34 @@ export function createProgressCoalescer(
   intervalMs = 40,
 ): { push(translations: Translation[]): void; flush(): void; close(): void } {
   const latest = new Map<string, string>();
+  const dirty = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let lastSentAt = -Infinity;
-  let dirty = false;
   let closed = false;
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
-    if (closed || !dirty) return;
-    dirty = false;
+    if (closed || !dirty.size) return;
+    const changes = Array.from(dirty, id => ({ id, text: latest.get(id)! }));
+    dirty.clear();
     lastSentAt = performance.now();
-    emit([...latest].map(([id, text]) => ({ id, text })));
+    emit(changes);
   };
   return {
     push(translations) {
       if (closed) return;
+      let first = false;
       for (const { id, text } of translations) {
-        if (latest.get(id) !== text) { latest.set(id, text); dirty = true; }
+        if (latest.get(id) === text) continue;
+        first ||= !latest.has(id);
+        latest.set(id, text);
+        dirty.add(id);
       }
-      if (!dirty) return;
+      if (!dirty.size) return;
       const wait = intervalMs - (performance.now() - lastSentAt);
-      if (wait <= 0) flush();
+      // A new paragraph's first characters should never wait behind a
+      // previous paragraph's final punctuation.
+      if (first || wait <= 0) flush();
       else timer ??= setTimeout(flush, wait);
     },
     flush,
@@ -190,7 +243,7 @@ export function createProgressCoalescer(
       clearTimeout(timer);
       timer = undefined;
       latest.clear();
-      dirty = false;
+      dirty.clear();
     },
   };
 }

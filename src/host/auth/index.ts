@@ -1,16 +1,17 @@
-import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import type { AuthStatus, Profile } from "../../shared/protocol.js";
+import type { AuthStatus } from "../../shared/protocol.js";
 import { AppError } from "../../shared/errors.js";
 import { verifyIdentity } from "./identity.js";
 import {
   authorize,
+  defaultOpenBrowser,
   resolveEndpoints,
   SHARING_SCOPE,
   tokenFields,
   tokenRequest,
   TokenEndpointError,
 } from "./oauth.js";
+import { activeProfile, clearCredentials, publicStatus, refreshTime } from "./profile-state.js";
 import { AuthStore } from "./store.js";
 import type {
   AuthEndpoints,
@@ -31,51 +32,6 @@ export interface ChatGPTAuthOptions {
 
 function assertActive(signal?: AbortSignal): void {
   if (signal?.aborted) throw new AppError("CANCELLED", "操作已停止。");
-}
-
-function activeProfile(state: StoredAuthState): StoredProfile | undefined {
-  return state.profiles.find((profile) => profile.id === state.activeProfileId);
-}
-
-function publicProfile(profile: StoredProfile): Profile {
-  return { id: profile.id, label: profile.label, ...(profile.email ? { email: profile.email } : {}) };
-}
-
-function publicStatus(state: StoredAuthState): AuthStatus {
-  const selected = activeProfile(state);
-  const profiles = state.profiles.map(publicProfile);
-  if (!selected) return { state: "signed_out", profiles, planEnabled: false };
-  return {
-    state: selected.state,
-    profile: publicProfile(selected),
-    profiles,
-    planEnabled: selected.state === "signed_in"
-      && Boolean(selected.credentials)
-      && selected.scopes.includes(SHARING_SCOPE),
-  };
-}
-
-function clearCredentials(profile: StoredProfile, state: "signed_out" | "needs_login"): StoredProfile {
-  const { credentials: _credentials, idToken: _idToken, pendingRefresh: _pending, ...metadata } = profile;
-  return { ...metadata, state, scopes: [], savedAt: new Date().toISOString() };
-}
-
-function refreshTime(value: string | number | undefined): number {
-  if (typeof value === "number") return value * 1_000;
-  if (typeof value === "string") return Date.parse(value);
-  return 0;
-}
-
-async function defaultOpenBrowser(url: string): Promise<void> {
-  const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "rundll32" : "xdg-open";
-  const args = process.platform === "win32" ? ["url.dll,FileProtocolHandler", url] : [url];
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(command, args, { shell: false, stdio: "ignore" });
-    child.once("error", () => reject(new AppError("BROWSER_UNAVAILABLE", "无法打开系统浏览器，请检查默认浏览器设置。")));
-    child.once("exit", (code) => code === 0
-      ? resolve()
-      : reject(new AppError("BROWSER_UNAVAILABLE", "无法打开系统浏览器，请检查默认浏览器设置。")));
-  });
 }
 
 export class ChatGPTAuth {

@@ -1,3 +1,5 @@
+import { authorYearList } from "./citations.js";
+import { abbreviatedPeriod } from "./sentence.js";
 import { PROTECTED_TOKEN } from "./protected-text.js";
 
 const longestMarker = "⟪FOLIO:1234567890⟫".length;
@@ -10,19 +12,34 @@ export function splitText(text: string, limit = 1_500): string[] {
   let rest = text;
   while (rest.length > limit) {
     const window = rest.slice(0, limit);
-    const candidates = [
-      window.lastIndexOf("。"),
-      window.lastIndexOf("！"),
-      window.lastIndexOf("？"),
-      window.lastIndexOf(". "),
-      window.lastIndexOf("! "),
-      window.lastIndexOf("? "),
-      window.lastIndexOf("; "),
-      window.lastIndexOf(", "),
-      window.lastIndexOf(" "),
-    ];
-    const best = Math.max(...candidates);
-    let cut = best >= Math.floor(limit * 0.5) ? best + 1 : limit;
+    // Preserve a complete sentence, including closing punctuation, before
+    // falling back to a clause or a word. A late space must not beat a stop.
+    const floor = Math.floor(limit / 2);
+    const boundary = (pattern: RegExp, target = limit) => {
+      let end = 0;
+      for (const match of window.matchAll(pattern)) {
+        if (match[0] === "." && abbreviatedPeriod(window, match.index)) continue;
+        const at = match.index + match[0].length;
+        if (at < floor) continue;
+        if (!end || Math.abs(at - target) <= Math.abs(end - target)) end = at;
+      }
+      return end;
+    };
+    // If only two chunks remain, prefer a sentence break near the middle.
+    // For longer inputs the midpoint lies beyond the window, so the last
+    // sentence still wins. Keep clauses and whitespace as late as possible.
+    let cut = boundary(/(?:[。！？]+|[.!?]+(?=[”’"')\]]*\s)|\n+)[”’"')」』》】）\]]*/gu, rest.length / 2)
+      || boundary(/[，、；：]|[,;:](?=\s)/gu)
+      || boundary(/\s+/gu)
+      || limit;
+    // A comma, semicolon or space inside a short citation is a bad cut.
+    // Only look ahead one chunk, even for malformed or unclosed parentheses.
+    const open = window.lastIndexOf("(", cut - 1);
+    if (open > 0) {
+      const group = rest.slice(open, open + limit);
+      const close = group.indexOf(")");
+      if (open + close >= cut && authorYearList(group.slice(1, close), true)) cut = open;
+    }
     // Only a marker at the boundary matters. Avoid scanning the rest of a book for every chunk.
     for (const match of rest.slice(0, cut + longestMarker).matchAll(PROTECTED_TOKEN)) {
       if (match.index >= cut) break;

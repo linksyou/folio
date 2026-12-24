@@ -180,7 +180,10 @@ export async function pairedMathRegression() {
     check(discoveries() === initialDiscoveries, 'temporary wrapper reads scheduled ongoing discovery');
     engine.setDisplayMode('translation-only');
     check([...paragraph.querySelectorAll('mjx-container')].every(e => getComputedStyle(e).display === 'none'), 'dangling rendered formula');
-    check(getComputedStyle(document.querySelector('#control a')!).display !== 'none', 'interactive source hidden');
+    const sourceLink = document.querySelector<HTMLAnchorElement>('#control > a')!;
+    const translatedLink = control.querySelector<HTMLAnchorElement>('a');
+    check(!!translatedLink?.getClientRects().length && translatedLink.href === sourceLink.href,
+      'translated footnote must remain interactive in translation-only mode');
     engine.setDisplayMode('bilingual');
     check([...paragraph.querySelectorAll('mjx-container')].every(e => getComputedStyle(e).display !== 'none'), 'formula not restored');
     const before = requests.length;

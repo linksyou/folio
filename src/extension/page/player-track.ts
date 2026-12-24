@@ -1,0 +1,147 @@
+import { CaptionTimeline, jsonTimeline, trackLimit } from "./caption-timeline.js";
+import { hasTranscriptAction, openTranscript, panelFor, segments, transcriptTimeline } from "./transcript.js";
+
+type Site = "youtube" | "bilibili";
+export function playerSite(url: URL): Site | undefined {
+  if (url.protocol !== "https:" || url.port) return;
+  if (["www.youtube.com","youtube.com","m.youtube.com"].includes(url.hostname) && url.pathname === "/watch") return "youtube";
+  if (["www.bilibili.com","bilibili.com"].includes(url.hostname) && /^\/video\/(?:av|BV)/iu.test(url.pathname)) return "bilibili";
+}
+
+/** Accept only the actual subtitle asset that this player has already loaded.
+ * No generated URLs, credentials, redirects or changes to query parameters. */
+export function trackAsset(url: URL, page: URL) {
+  const site = playerSite(page);
+  if (!site || url.protocol !== "https:" || url.username || url.password || url.port || url.hash) return;
+  if (site === "youtube") {
+    const id = page.searchParams.get("v");
+    if (url.origin !== page.origin || url.pathname !== "/api/timedtext" || !id ||
+        url.searchParams.get("v") !== id || url.searchParams.get("fmt") !== "json3") return;
+    return { site, automatic: url.searchParams.get("kind") === "asr",
+      language: url.searchParams.get("tlang") || url.searchParams.get("lang") || undefined };
+  }
+  if (!["subtitle.bilibili.com","aisubtitle.hdslb.com","i0.hdslb.com","i1.hdslb.com","i2.hdslb.com"].includes(url.hostname)) return;
+  if (!/^\/bfs\/(?:subtitle|ai_subtitle)\/[\w/-]+\.json$/iu.test(url.pathname)) return;
+  return { site, automatic: url.hostname === "aisubtitle.hdslb.com" };
+}
+
+async function read(response: Response) {
+  if (!response.ok || Number(response.headers.get("content-length")) > trackLimit || !response.body) return;
+  const decoder = new TextDecoder();
+  const stream = response.body.getReader();
+  let total = 0, result = "";
+  try {
+    while (true) {
+      const {done,value} = await stream.read();
+      if (done) return result + decoder.decode();
+      if ((total += value.length) > trackLimit) return;
+      result += decoder.decode(value, {stream:true});
+    }
+  } finally { await stream.cancel().catch(() => {}); }
+}
+
+/** Scoped to one foreground video. Resource names never leave this module.
+ * When the platform exposes no captions, use only a user-opened transcript
+ * or visible player lines. Do not probe a player API or change CC settings. */
+export class PlayerTrack {
+  private readonly url = new URL(location.href);
+  private readonly site = playerSite(this.url);
+  private readonly seen = new Set<string>();
+  private track?: CaptionTimeline;
+  private loading?: AbortController;
+  private loadedPanel?: Element;
+  private nextCheck = 0;
+  private canOpen = false;
+  private newest = -1;
+
+  constructor(private video: HTMLVideoElement, private signal: AbortSignal, private refresh: () => void) {
+    if (!this.site || typeof PerformanceObserver === "undefined") return;
+    const observer = new PerformanceObserver(list => {
+      for (const item of list.getEntries()) this.observe(item);
+    });
+    // A YouTube asset carries the watch id. Bilibili assets may belong
+    // to an earlier episode, so never consume its buffered resource names.
+    observer.observe({type:"resource", buffered:this.site === "youtube"});
+    signal.addEventListener("abort", () => {
+      observer.disconnect();
+      this.loading?.abort();
+      this.seen.clear();
+      this.track = undefined;
+    }, {once:true});
+  }
+  get canOpenTranscript() { return this.canOpen && !this.track; }
+  get current() { return this.track; }
+  get failed() {
+    if (this.video.error) return true;
+    const player = this.video.closest(".html5-video-player");
+    return !!player?.querySelector(".ytp-error")?.getClientRects().length;
+  }
+  get active() {
+    return !this.failed && !this.video.closest(".ad-showing, .ad-interrupting");
+  }
+  get loginRequired() {
+    return this.site === "bilibili" && this.video.closest(".bpx-player-container")
+      ?.querySelector(".bpx-player-ctrl-subtitle-box")?.textContent?.includes("登录可享");
+  }
+  open() {
+    if (!this.canOpenTranscript || !this.live()) return false;
+    this.nextCheck = 0;
+    return openTranscript();
+  }
+  private live() {
+    return !this.signal.aborted && this.video.isConnected && !document.hidden && location.href === this.url.href;
+  }
+
+  private observe(entry: PerformanceEntry) {
+    if (!this.live() || entry.startTime < this.newest || this.track?.source === "file" ||
+        entry.name.length > 8192 || !/^https:\/\//u.test(entry.name)) return;
+    if (!URL.canParse(entry.name) || !this.active || this.loginRequired) return;
+    const asset = trackAsset(new URL(entry.name), this.url);
+    if (!asset || this.seen.has(entry.name) || this.seen.size >= 24) return;
+    if (asset.site === "youtube" && !this.youtubeCaptions()) return;
+    this.seen.add(entry.name);
+    this.newest = entry.startTime;
+    this.loading?.abort();
+    const request = this.loading = new AbortController();
+    const signal = AbortSignal.any([request.signal,AbortSignal.timeout(5000)]);
+    void fetch(entry.name, {cache:"force-cache", credentials:"omit", referrerPolicy:"no-referrer", redirect:"error", signal})
+      .then(read).then(raw => {
+        if (!raw || !this.live() || !this.active || this.loginRequired || signal.aborted) return;
+        const timeline = jsonTimeline(raw,asset.site,asset.automatic,asset.language);
+        if (!timeline) return;
+        this.track = timeline;
+        this.refresh();
+      }).catch(() => { /* Cookie-only, rate-limited or unavailable. Stay on visible text. */ });
+  }
+  private youtubeCaptions() {
+    return this.video.closest(".html5-video-player")?.querySelector('.ytp-subtitles-button[aria-pressed="true"]');
+  }
+
+  select(file?: CaptionTimeline) {
+    this.loading?.abort();
+    this.track = file;
+    this.loadedPanel = undefined;
+    this.nextCheck = 0;
+    this.refresh();
+  }
+  inspect(time = performance.now()) {
+    if (this.track?.source === "file" || !this.live()) return;
+    if (this.loginRequired) this.track = undefined;
+    if (this.site !== "youtube") return;
+    if (this.track?.source === "youtube") {
+      if (this.youtubeCaptions()) return;
+      this.track = undefined;
+    }
+    if (this.track && this.loadedPanel?.isConnected) return;
+    if (this.nextCheck > time || !this.active) return;
+    this.nextCheck = time + 900;
+    const panel = panelFor(this.video);
+    if (!panel) { this.canOpen = hasTranscriptAction(); return; }
+    this.canOpen = false;
+    const lines = segments(panel);
+    if (lines.length && Number.isFinite(this.video.duration)) {
+      this.track = transcriptTimeline(lines, this.video.duration);
+      this.loadedPanel = panel;
+    }
+  }
+}

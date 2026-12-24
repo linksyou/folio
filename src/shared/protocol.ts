@@ -1,10 +1,11 @@
+import type { TranslationContext } from "./translation-context.js";
 /** Wire types shared by the extension and the local host. No credentials in replies. */
 import type { TargetLanguage, DisplayMode } from "./languages.js";
 export const HOST_NAME = "org.folio.host";
-/** Version 2 adds glossary persistence and document/subtitle instructions. */
-export const PROTOCOL_VERSION = 2;
+/** Version 3 adds a language-only update that cannot overwrite other preferences. */
+export const PROTOCOL_VERSION = 3;
 /** Bump when translation instructions or placeholder semantics change. */
-export const TRANSLATION_PROMPT_VERSION = "4";
+export const TRANSLATION_PROMPT_VERSION = "23";
 export type TranslationKind = "document" | "subtitle";
 export const MAX_BATCH_CHARACTERS = 4_000;
 export const MAX_BATCH_BLOCKS = 5;
@@ -12,6 +13,8 @@ export const MAX_BATCH_BLOCKS = 5;
 export interface TextBlock {
   id: string;
   text: string;
+  /** () wrappers, . fixed literals, cc… independent code names, mm… independent formulas. No attributes. */
+  layout?: string;
 }
 
 export interface Translation {
@@ -38,6 +41,7 @@ export type ReasoningEffort = "none" | "minimal" | "low" | "medium" | "high" | "
 export type ReasoningChoice = "auto" | ReasoningEffort;
 
 export interface PublicSettings {
+  parallelism?: number;
   glossary?: string;
   targetLanguage?: TargetLanguage;
   displayMode?: DisplayMode;
@@ -51,6 +55,12 @@ export interface PublicSettings {
 }
 
 export interface SaveSettings {
+  /** Rebase a preference-only form on the current connection while holding the file lock. */
+  keepConnection?: true;
+  /** Last rendered glossary. Compared inside the settings update, never persisted. */
+  glossaryBase?: string;
+  /** Zero restores automatic selection. */
+  parallelism?: number;
   glossary?: string;
   targetLanguage?: TargetLanguage;
   displayMode?: DisplayMode;
@@ -64,10 +74,24 @@ export interface SaveSettings {
   apiKey?: string;
 }
 
+export type Capability = "stream-window" | "adaptive-queue" | "language" | "context" | "model" | "inline-math" | "glossary-base";
+export interface LocalRoute {
+  active: boolean;
+  port: number;
+  model: string;
+  access: boolean;
+}
+
 export interface HostStatus {
+  /** A browser-owned, keyless loopback connection. Missing on the native wire. */
+  direct?: boolean;
+  needsLocalAccess?: boolean;
+  capabilities?: Capability[];
   protocolVersion: number;
   settings: PublicSettings;
   settingsRevision: string;
+  /** For completed translations only. Never authorizes ongoing requests. */
+  cacheRevision?: string;
   auth: AuthStatus;
 }
 
@@ -87,6 +111,8 @@ export type HostCommand =
   | { type: "status" }
   | { type: "diagnostics.get" }
   | { type: "settings.save"; settings: SaveSettings }
+  | { type: "settings.model"; provider: "custom" | "chatgpt"; model: string; revision: string }
+  | { type: "settings.language"; targetLanguage: TargetLanguage }
   | { type: "auth.login"; newAccount?: boolean }
   | { type: "auth.cancel" }
   | { type: "auth.logout" }
@@ -94,7 +120,7 @@ export type HostCommand =
   | { type: "models.list" }
   | { type: "connection.prepare" }
   | { type: "connection.test" }
-  | { type: "translate"; jobId: string; batchId?: string; settingsRevision: string; blocks: TextBlock[]; priority?: TranslationPriority; kind?: TranslationKind }
+  | { type: "translate"; context?: TranslationContext; jobId: string; batchId?: string; settingsRevision: string; blocks: TextBlock[]; priority?: TranslationPriority; kind?: TranslationKind }
   | { type: "translate.cancel"; jobId: string }
   | { type: "translate.cancelBatch"; jobId: string; batchId: string };
 
@@ -117,8 +143,10 @@ export interface NativeProgress {
 }
 export type NativeMessage = NativeReply | NativeProgress;
 
-export type PageAction = "start" | "retry" | "retranslate" | "stop" | "restore" | "status";
+export type PageAction = "start" | "retry" | "retranslate" | "polish" | "stop" | "restore" | "status";
 export interface PageState {
+  /** Language used for the current results, even if preferences change later. */
+  targetLanguage?: TargetLanguage;
   /** Source already matches the target; no model output was generated. */
   skipped?: number;
   status: "idle" | "running" | "watching" | "paused" | "completed" | "partial" | "failed" | "stopped" | "error";
@@ -132,7 +160,15 @@ export interface PageState {
   message: string;
 }
 
-export interface PageCommand {
+export interface PageSchedule {
+  workers?: number;
+  useContext?: boolean;
+  individual?: boolean;
+  staged?: boolean;
+}
+
+export interface PageCommand extends PageSchedule {
+  selector?: string;
   displayMode?: DisplayMode;
   targetLanguage?: TargetLanguage;
   clickedAtEpochMs?: number;
@@ -149,7 +185,20 @@ export interface PageProgress {
   translations: Translation[];
 }
 
+export interface CaptionFile {
+  format: "srt" | "vtt";
+  text: string;
+  tabId: number;
+  url: string;
+}
+
 export interface VideoStatus {
+  track?: "transcript" | "youtube" | "bilibili" | "file" | "native" | "live";
+  encountered?: number;
+  missed?: number;
+  canOpenTranscript?: boolean;
+  cueCount?: number;
+  hasVideo?: boolean;
   state: "off" | "waiting" | "active" | "error";
   message?: string;
   shown?: number;
@@ -157,22 +206,32 @@ export interface VideoStatus {
   firstMs?: number;
 }
 
+export interface TermDraft { source:string; target:string }
+
 export type ExtensionRequest =
   | { type: "reader.status" }
-  | { type: "video.action"; action: "start" | "stop" | "status" }
+  | { type: "video.action"; action: "start" | "stop" | "status" | "transcript" | "detach" }
+  | { type: "video.action"; action: "attach"; file: CaptionFile }
   | { type: "cache.status" }
   | { type: "cache.set"; enabled: boolean }
   | { type: "cache.clear"; origin?: string }
   | { type: "site.status" }
+  | { type: "site.list" }
+  | { type: "site.reset"; origin: string }
+  | { type: "site.update"; origin: string; mode?: "manual" | "auto" | "never"; selector?: string; quick?: boolean }
   | { type: "site.set"; origin: string; enabled: boolean }
   | { type: "page.ready"; restored?: boolean }
   | { type: "page.navigate"; url: string; navigationId: number }
   | { type: "diagnostics.get" }
-  | { type: "host.request"; command: HostCommand }
+  | { type: "host.request"; command: HostCommand; direct?: boolean }
+  | { type: "local.status" }
+  | { type: "local.change"; active: false }
+  | { type: "local.change"; active: true; port: number; model: string; acquired: boolean }
   | { type: "page.action"; action: PageAction; clickedAtEpochMs?: number }
   /** Content controls can only operate their own top-level document. */
   | { type: "page.control"; action: PageAction; clickedAtEpochMs?: number }
-  | { type: "page.openSettings" }
-  | { type: "translate.batch"; jobId: string; batchId?: string; settingsRevision: string; blocks: TextBlock[]; priority?: TranslationPriority; anchorFragment?: boolean }
+  | { type: "page.openSettings"; term?: TermDraft }
+  | { type: "term.take"; ticket:string }
+  | { type: "translate.batch"; lookupOnly?: boolean; contexts?: TranslationContext[]; jobId: string; batchId?: string; settingsRevision: string; blocks: TextBlock[]; priority?: TranslationPriority; anchorFragment?: boolean }
   | { type: "translate.cancel"; jobId: string }
   | { type: "translate.cancelBatch"; jobId: string; batchId: string };

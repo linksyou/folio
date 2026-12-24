@@ -1,3 +1,6 @@
+import { validLayout } from "./protected-text.js";
+import { isContext } from "./translation-context.js";
+import { validParallelism } from "./capacity.js";
 import { AppError } from "./errors.js";
 import { MAX_BATCH_BLOCKS, MAX_BATCH_CHARACTERS, type HostCommand, type TextBlock } from "./protocol.js";
 import { isReasoningChoice } from "./reasoning.js";
@@ -14,7 +17,8 @@ export function boundedString(value: unknown, maximum: number): value is string 
 export function validateBlocks(value: unknown): asserts value is TextBlock[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_BATCH_BLOCKS ||
       !value.every((block) => record(block) && boundedString(block.id, 160) && block.id.length > 0 &&
-        boundedString(block.text, MAX_BATCH_CHARACTERS) && block.text.trim().length > 0) ||
+        boundedString(block.text, MAX_BATCH_CHARACTERS) && block.text.trim().length > 0 &&
+        (block.layout === undefined || boundedString(block.layout, MAX_BATCH_CHARACTERS) && validLayout(block.text, block.layout))) ||
       new Set(value.map((block) => block.id)).size !== value.length ||
       value.reduce((sum, block) => sum + block.text.length, 0) > MAX_BATCH_CHARACTERS) {
     throw new AppError("INVALID_REQUEST", "翻译段落格式或长度不符合要求。");
@@ -39,9 +43,20 @@ export function validateCommand(value: unknown): asserts value is HostCommand {
     case "auth.select":
       if (!boundedString(value.profileId, 160)) return invalid();
       return;
+    case "settings.model":
+      if ((value.provider !== "chatgpt" && value.provider !== "custom") ||
+        !boundedString(value.model, 200) || !value.model.trim() || /[\u0000-\u001f]/u.test(value.model) ||
+        !boundedString(value.revision, 200) || !value.revision) return invalid();
+      return;
+    case "settings.language":
+      if (!isTargetLanguage(value.targetLanguage)) return invalid();
+      return;
     case "settings.save": {
       const s = value.settings;
       if (!record(s) || !["chatgpt", "custom"].includes(String(s.provider)) ||
+          (s.keepConnection !== undefined && (s.keepConnection !== true || s.apiKey !== undefined)) ||
+          (s.parallelism !== undefined && s.parallelism !== 0 && !validParallelism(s.parallelism)) ||
+          (s.glossaryBase !== undefined && (s.glossary === undefined || !boundedString(s.glossaryBase, 4_000))) ||
           (s.glossary !== undefined && !boundedString(s.glossary, 4_000)) ||
           (s.targetLanguage !== undefined && !isTargetLanguage(s.targetLanguage)) ||
           (s.displayMode !== undefined && !isDisplayMode(s.displayMode)) ||
@@ -53,6 +68,7 @@ export function validateCommand(value: unknown): asserts value is HostCommand {
       return;
     }
     case "translate":
+      if (value.context !== undefined && !isContext(value.context)) return invalid();
       if (value.kind !== undefined && value.kind !== "document" && value.kind !== "subtitle") return invalid();
       if (value.priority !== undefined && !["visible", "prefetch", "background"].includes(String(value.priority))) return invalid();
       if (!boundedString(value.jobId, 160) || !boundedString(value.settingsRevision, 200)) return invalid();

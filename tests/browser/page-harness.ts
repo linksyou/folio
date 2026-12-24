@@ -1,3 +1,9 @@
+import { slowScreenRegression } from "./slow-screen.js";
+import { burstRegression } from "./update-burst.js";
+import { replayRegression, replayRaces } from "./page-replay.js";
+import { viewportAnchorRegression } from "./viewport-anchor.js";
+import { rootsRegression } from "./roots.js";
+import { inlineRegression } from "./inline.js";
 import { PageTranslator, type TranslationTransport } from '../../src/extension/page/PageTranslator.js';
 import { collectRanges } from '../../src/extension/page/extract.js';
 import { TranslationCache } from '../../src/extension/translation-cache.js';
@@ -19,6 +25,13 @@ function translator(transport: TranslationTransport) {
 const outputs = () => Array.from(document.querySelectorAll('[data-folio="translation"]'), e => e.textContent ?? '');
 
 async function regression(name: string) {
+  if (name === 'slow-screen') return slowScreenRegression();
+  if (name === 'update-burst') return burstRegression();
+  if (name === 'page-replay') return replayRegression();
+  if (name === 'replay-races') return replayRaces();
+  if (name === 'viewport-anchor') return viewportAnchorRegression();
+  if (name === 'roots') return rootsRegression();
+  if (name === 'inline') return inlineRegression();
   if (name === 'paired-math-extraction') return pairedMathExtractionRegression();
   if (name === 'paired-math') return pairedMathRegression();
   if (name === 'paired-math-races') return pairedMathRaceRegression();
@@ -51,13 +64,16 @@ async function regression(name: string) {
   if (name === 'literal-marker') {
     const source = `An unusual literal ⟪FOLIO:${'1'.repeat(2000)}⟫ is still ordinary source text.`;
     reset(`<main><p>${source}</p></main>`);
+    // An unchanged response is intentionally shown only once. Translate
+    // the lead and check every character of the 2,000-digit literal.
+    const localize = (text: string) => text.replace("An unusual literal", "特殊字面量");
     const engine = translator({ async translate(_job, _revision, blocks) {
-      return { ok: true, result: blocks.map(b => ({ id: b.id, text: b.text })) };
+      return { ok: true, result: blocks.map(b => ({ id: b.id, text: localize(b.text) })) };
     }, async cancel() {} });
     try {
       engine.handle('start', name, 'r1');
       await engine.whenIdle();
-      check(engine.getState().completed === 1 && outputs()[0] === source, 'long literal marker broke chunking');
+      check(engine.getState().completed === 1 && outputs()[0] === localize(source), 'long literal marker broke chunking');
       return { name, state: engine.getState() };
     } finally { engine.dispose(); }
   }

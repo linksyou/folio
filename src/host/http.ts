@@ -1,4 +1,5 @@
 import { Agent, EnvHttpProxyAgent, Pool, type Dispatcher } from "undici";
+import { MAX_PARALLEL } from "../shared/capacity.js";
 import type { ProxySettings } from "./proxy.js";
 
 interface DispatcherRequestInit extends RequestInit {
@@ -6,12 +7,12 @@ interface DispatcherRequestInit extends RequestInit {
 }
 
 const PREPARE_TIMEOUT_MS = 8_000;
-const FOREGROUND_PREPARE_WAIT_MS = 250;
+const FOREGROUND_PREPARE_WAIT_MS = 0;
 const MAX_PREPARE_BODY_BYTES = 64 * 1024;
-const MAX_CONNECTIONS = 2;
+const WARM_CONNECTIONS = 2;
 
 export interface HttpTransportOptions {
-  /** Foreground requests wait briefly for reuse, then supersede a slow probe. */
+  /** Optional compatibility budget. Actual model calls normally dispatch immediately. */
   foregroundPrepareWaitMs?: number;
   /** Omit to use Undici's environment proxy settings. Native hosts also resolve OS settings. */
   proxy?: ProxySettings;
@@ -81,7 +82,7 @@ export function createHttpTransport(options: HttpTransportOptions = {}): HttpTra
   }
   const connections = new Map<string, number>();
   const poolOptions: Agent.Options = {
-    connections: MAX_CONNECTIONS,
+    connections: MAX_PARALLEL,
     allowH2: true,
     keepAliveTimeout: 60_000,
     keepAliveMaxTimeout: 60_000,
@@ -143,7 +144,7 @@ export function createHttpTransport(options: HttpTransportOptions = {}): HttpTra
     if (connections.has(origin)) return true;
     if (activeFetches.has(origin)) return false;
     const controller = new AbortController();
-    // A cold pool has two request slots. Preparing only one left the second
+    // Only warm the first two slots. Preparing one left the second
     // concurrent model POST waiting for its own TLS handshake, including on H2.
     // Existing connections/ordinary work above remain untouched; ready means
     // at least one reusable connection, not that both probes succeeded.
@@ -162,7 +163,7 @@ export function createHttpTransport(options: HttpTransportOptions = {}): HttpTra
       try {
         // One deadline and controller cover both probes. Wait for both cleanup
         // paths before foreground work takes over, even if one probe fails.
-        const results = await Promise.allSettled(Array.from({ length: MAX_CONNECTIONS }, probe));
+        const results = await Promise.allSettled(Array.from({ length: WARM_CONNECTIONS }, probe));
         await new Promise<void>((resolve) => setImmediate(resolve));
         // Foreground work may supersede the shared probe. Its waiters receive
         // not-ready; aborting an individual waiter never reaches this controller.
@@ -185,6 +186,10 @@ export function createHttpTransport(options: HttpTransportOptions = {}): HttpTra
     if (preparation) {
       const signal = requestSignal(input, init);
       signal?.throwIfAborted();
+      if (foregroundPrepareWaitMs === 0) {
+        preparation.controller.abort();
+        return trackedFetch(input, init);
+      }
       // The probe has its own longer lifetime, but must not hold a real request
       // behind slow OPTIONS headers or a body that never ends. Abort the probe
       // after the foreground budget, wait for its cleanup, then dispatch once.

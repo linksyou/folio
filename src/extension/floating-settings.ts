@@ -1,3 +1,4 @@
+import { required } from "./ui.js";
 import type { FloatingPosition } from "./page/FloatingControls.js";
 
 export const FLOATING_ENABLED_KEY = "floatingControlsEnabled";
@@ -15,9 +16,8 @@ export function floatingPosition(value: unknown): FloatingPosition {
 
 /** Independent of native connection settings and model requests. */
 export function initializeFloatingSettings(): void {
-  const input = document.getElementById("floating-enabled") as HTMLInputElement | null;
-  const status = document.getElementById("floating-status");
-  if (!input || !status) return;
+  const input = required<HTMLInputElement>("floating-enabled");
+  const status = required("floating-status");
   let revision = 0;
   let writes = Promise.resolve();
   const show = (message: string, failed = false) => {
