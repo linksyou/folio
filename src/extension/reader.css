@@ -2,11 +2,11 @@
 :root { --tools: 54px; --media: 0px; --rail: clamp(14px, 2.6vw, 56px); --zoom: 1; }
 body { min-height: 100dvh; background: var(--canvas); }
 .reader-tools {
-  position: sticky; top: 0; z-index: 5; background: var(--canvas); border-bottom: 1px solid var(--rule);
+  position: sticky; top: 0; z-index: 5; background: var(--paper); border-bottom: 1px solid var(--line);
 }
 .reader-row, .reader-origin, #file-actions, #file-menu summary, .font-adjust, .details-line, #find-bar,
 .pick-actions, .video-tools, #choose, #follow, #download { display: flex; align-items: center; gap: 8px; }
-.reader-row { height: 53px; margin: auto; padding-inline: var(--rail); max-width: 1760px; gap: 18px; }
+.reader-row { height: 54px; margin: auto; padding-inline: var(--rail); max-width: 1760px; gap: 18px; }
 .reader-origin { gap: 20px; min-width: 0; }
 .reader-row .brand-title { --brand-width: 61px; }
 .reader-row:has(#read-modes:not([hidden])):not(:has(.exporting)) {
@@ -59,7 +59,7 @@ body { min-height: 100dvh; background: var(--canvas); }
 #completion::-webkit-progress-bar { background: var(--rule); }
 #completion::-webkit-progress-value { background: var(--accent); }
 #file-menu { position: relative; min-width: 0; }
-#file-menu summary { height: 44px; color: var(--muted); font: 500 16px/1.1 var(--serif); min-width: 0; gap: 6px; }
+#file-menu summary { height: 44px; color: var(--ink); font: 600 14px/1.1 var(--text); min-width: 0; gap: 6px; }
 #file-menu summary::before { content: ""; width: 1px; height: 17px; background: var(--line); margin-right: 14px; flex: none; }
 #file-menu summary svg { width: 15px; }
 #document-name { display: none; }
@@ -146,7 +146,7 @@ body { min-height: 100dvh; background: var(--canvas); }
   min-height: calc(90dvh - 54px); padding: 64px 12px; display: flex; flex-direction: column;
   justify-content: center; align-items: center; text-align: center;
 }
-.welcome h1 { font: 600 clamp(31px,4vw,42px)/1.36 var(--song); letter-spacing: .055em; }
+.welcome h1 { font: 600 clamp(28px,3.4vw,36px)/1.3 var(--text); letter-spacing: -.01em; }
 .formats { color: var(--muted); font-size: 12px; letter-spacing: .03em; margin-top: 16px; }
 .pick-actions { gap: 22px; margin-top: 34px; }
 #choose { min-height: 44px; padding: 8px 23px; }
@@ -197,8 +197,9 @@ body { min-height: 100dvh; background: var(--canvas); }
 @media (max-height:240px) { .drop-overlay .leaves { display: none; } }
 
 /* Keep identical text nodes through every change of reading mode. */
-:root { --reading-font: var(--song); --leading: 1.86; }
+:root { --reading-font: var(--text); --leading: 1.86; }
 :root[data-font="sans"] { --reading-font: var(--text); }
+:root[data-font="song"] { --reading-font: var(--song); }
 :root[data-spacing="close"] { --leading: 1.65; }
 :root[data-spacing="open"] { --leading: 2.08; }
 .reader-layout { width: min(1536px, 92%); margin: 0 auto; padding-bottom: 22vh; }
@@ -229,15 +230,15 @@ body { min-height: 100dvh; background: var(--canvas); }
 #passages section.heading[data-index="0"] .result { margin-top: .46em; font-size: 1.37em; letter-spacing: .065em; }
 #passages section.heading[data-state] .source { color: var(--ink); }
 :root[data-mark="border"] #reading:not(.only-translation) .passage .result::before {
-  content: ""; position: absolute; width: 1px; inset: .35em auto .35em -15px;
-  background: color-mix(in srgb, var(--accent) 65%, transparent); transition: background-color .115s var(--ease);
+  content: ""; position: absolute; width: 2px; inset: .3em auto .3em -15px; border-radius: 1px;
+  background: color-mix(in srgb, var(--accent) 55%, transparent); transition: background-color .115s var(--ease);
 }
 :root[data-mark="background"] #reading:not(.only-translation) .passage .result {
   background: color-mix(in srgb, var(--tint) 62%, transparent); padding: .32em .55em;
   margin-inline: -.55em; border-radius: 3px;
 }
 :root[data-mark="underline"] #reading:not(.only-translation) .passage .result {
-  text-decoration: underline color-mix(in srgb, var(--action) 58%, transparent); text-underline-offset: .27em;
+  text-decoration: underline color-mix(in srgb, var(--accent) 60%, transparent); text-underline-offset: .27em;
 }
 @media (hover:hover) and (pointer:fine) {
   :root[data-mark="border"] #reading:not(.only-translation) .passage:hover .result::before { background: var(--action); }
@@ -322,7 +323,7 @@ body { min-height: 100dvh; background: var(--canvas); }
 #passages .cue:not([aria-current]) button.location { color: var(--muted); }
 #passages .cue[aria-current] button.location { color: var(--accent); font-weight: 600; }
 #passages .cue[aria-current] button.location::before {
-  content: ""; position: absolute; inset: auto 0 1px; height: 1.5px; background: var(--action); transform: rotate(-3deg);
+  content: ""; position: absolute; inset: auto 0 1px; height: 2px; border-radius: 1px; background: var(--accent);
 }
 #passages .cue[aria-current] .result { color: var(--ink); font-weight: 600; }
 .with-video .reader-layout { display: grid; grid-template-columns: 1.45fr 1fr; gap: 3vw; }

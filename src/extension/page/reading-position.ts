@@ -1,7 +1,6 @@
 import type { PageBlock } from "./batches.js";
 
 type Edge = { element: Element; view: Window; top: number; bottom: number };
-type Mark = { row: HTMLElement; y: number };
 type Edges = Map<Element, Edge | undefined>;
 
 function parent(element: Element): Element | undefined {
@@ -40,22 +39,35 @@ function edge(row: HTMLElement, edges: Edges): Edge | undefined {
 export function holdPosition(rows: Iterable<PageBlock>, changes?: Iterable<PageBlock>) {
   const edges: Edges = new Map();
   const moved = new Set<Edge>();
+  const changed = new Set<PageBlock>();
   if (changes) {
-    for (const { element } of changes) {
-      const scope = edge(element, edges);
-      if (scope && element.getBoundingClientRect().top < scope.top) moved.add(scope);
+    for (const block of changes) {
+      changed.add(block);
+      const scope = edge(block.element, edges);
+      if (scope && block.element.getBoundingClientRect().top < scope.top) moved.add(scope);
     }
     if (!moved.size) return;
   }
-  const marks = new Map<Edge, Mark>();
-  for (const { element: row, status } of rows) {
+  const marks = new Map<Edge, { row: HTMLElement; y: number; rank: number }>();
+  for (const block of rows) {
+    const { element: row, status } = block;
     if (status === "superseded") continue;
     const scope = edge(row, edges);
     if (!scope || (changes && !moved.has(scope))) continue;
     const rect = row.getBoundingClientRect();
     if (rect.height <= 0 || rect.top >= scope.bottom || rect.bottom <= scope.top) continue;
+    // Anchor to the paragraph the reader is looking at: a row whose top is in
+    // the viewport, or one that still shows about a line above the fold. A
+    // small sliver left over from scrolling does not count, so a growing
+    // paragraph above it cannot push the paragraph being read down. A changed
+    // sliver is still preferred over an unchanged one.
+    const visible = rect.bottom - scope.top;
+    const inViewport = rect.top >= scope.top - 1 || visible >= 20;
+    const rank = inViewport ? 0 : changed.has(block) ? 1 : 2;
     const saved = marks.get(scope);
-    if (!saved || rect.top < saved.y) marks.set(scope, { row, y: rect.top });
+    if (!saved || rank < saved.rank || (rank === saved.rank && rect.top < saved.y)) {
+      marks.set(scope, { row, y: rect.top, rank });
+    }
   }
   if (!marks.size) return;
   // Read the residual movement after native scroll anchoring. A browser

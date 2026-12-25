@@ -9,12 +9,15 @@ const OMITTED_TEXT_SELECTOR = [
   "nav", "footer", "aside", "[role~='navigation']", "[role~='banner']",
   "[role~='contentinfo']", "[role~='complementary']", "[role~='button']",
   "[role~='menu']", "[role~='menuitem']", "[role~='toolbar']", "[role~='dialog']",
+  "label", "legend", "summary", "[role~='tablist']", "[role~='tab']", "[role~='menubar']",
+  "[role~='option']", "[role~='tooltip']", "[role~='switch']", "[role~='checkbox']",
+  "[role~='radio']",
 ].join(", ");
 export const PROTECTED_SELECTOR = "code, kbd, samp, math, [role='math']";
 export const NON_CONTENT_SELECTOR = `${OMITTED_TEXT_SELECTOR}, ${PROTECTED_SELECTOR}`;
 const BOUNDARY_SELECTOR = [
   SEMANTIC_SELECTOR, "div", "ul", "ol", "table", "thead", "tbody", "tfoot", "tr",
-  "caption", "figcaption", "main", "article", "section", "header", "blockquote", "dl", "br", "hr",
+  "caption", "figcaption", "main", "article", "section", "header", "blockquote", "dl", "hr",
 ].join(", ");
 export function normalize(text: string): string {
   return text.replace(/\s+/g, " ").trim();
@@ -203,6 +206,9 @@ export function createReader(document: Document) {
     const pair = mathPair(element);
     if (pair) return !excludeCode && pair.inline && element === pair.semantic ? pair.value : '';
     if (element.matches(omitted) || (excludeCode && protectedElement(element)) || !visible(element)) return "";
+    // A break inside a paragraph separates lines, not blocks; keep it as
+    // whitespace so both lines stay in one translation run.
+    if (element.localName === "br") return "\n";
     return Array.from(element.childNodes).map((child) => text(child, excludeCode)).join("");
   };
   const headingStyle = (element: Element): boolean => {
@@ -213,7 +219,12 @@ export function createReader(document: Document) {
       || computed?.fontWeight === "bold"
       || (Number.isFinite(parentSize) && size >= parentSize * 1.2);
   };
-  return { visible, boundary, containsBoundary, text, headingStyle, translatable, protectedElement, inlineMath, layout, omitted, excluded };
+  let contentRoot: boolean | undefined;
+  // A page without main/article is read through the body fallback, where every
+  // eligible block is content. Only pages that declare a content scope can
+  // have text outside it (headers, cards, related links).
+  const hasContentRoot = (): boolean => contentRoot ??= !!document.querySelector("main, [role~='main'], article");
+  return { visible, boundary, containsBoundary, text, headingStyle, translatable, protectedElement, inlineMath, layout, omitted, excluded, hasContentRoot };
 }
 
 export type Reader = ReturnType<typeof createReader>;

@@ -161,13 +161,18 @@ export class PageRequests {
     active.controller.abort();
     // A structured request may contain unchanged peers. Cancellation invalidates
     // every provisional result in that request, but those peers remain schedulable.
-    for (const block of new Set(active.batch.chunks.map((chunk) => chunk.block))) {
-      if (!this.session.isRegistered(block) || block.status === "failed" || block.status === "completed") continue;
+    const blocks = [...new Set(active.batch.chunks.map((chunk) => chunk.block))].filter((block) =>
+      this.session.isRegistered(block) && block.status !== "failed" && block.status !== "completed");
+    // Removing a preview above the reader shortens the page; hold the
+    // paragraph being read instead of letting the browser scroll away.
+    const restore = this.session.viewport.readingPlace(this.session.blocks, blocks.filter(block => block.output));
+    for (const block of blocks) {
       block.status = "pending";
       block.partialChunks.clear();
       block.output?.remove();
       block.output = undefined;
       this.session.presentation.showSource(block);
     }
+    restore?.();
   }
 }

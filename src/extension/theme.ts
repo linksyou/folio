@@ -1,68 +1,68 @@
 /** Shared by the bilingual reader, the settings preview and injected web text. */
-export const readingInk = { label: "青黛", light: "#30566b", dark: "#b1cfde" } as const;
+export const readingInk = { label: "靛", light: "#2c4777", dark: "#b3c6ee" } as const;
 
 /** Shared by extension pages and the inner controls in a shadow root. */
 export function readingTheme(selector: string) {
-  return `/* 朱批 · ink, paper and vermilion. */
+  return `/* 素页 · neutral paper, ink actions and a single indigo accent. */
 ${selector} {
   color-scheme: light dark;
-  --paper: #fcf9f1;
-  --canvas: #f8f5ed;
-  --raised: #fffdf7;
+  --paper: #ffffff;
+  --canvas: #f5f4f0;
+  --raised: #ffffff;
   --reading-ink: ${readingInk.light};
-  --rail-paper: #e6ece9;
-  --rail-ink: #435555;
-  --rail-line: #d4ded9;
-  --settings-paper: #fbfaf6;
-  --settings-rule: #e4e1d8;
-  --ink: #26221e;
-  --muted: #5f574f;
-  --rule: #dfd8ca;
-  --line: #cdc5b7;
-  --wash: #f1ede3;
-  --accent: #b23a21;
-  --action: #c43d20;
-  --on-action: #fffbf5;
-  --hover: #ab3117;
-  --tint: #f4e1d5;
-  --switch: #847869;
-  --success: #35624e;
-  --error: #9e281b;
+  --rail-paper: #efede7;
+  --rail-ink: #3f3e3a;
+  --rail-line: #e4e1d9;
+  --settings-paper: #ffffff;
+  --settings-rule: #e4e1d9;
+  --ink: #1d1e21;
+  --muted: #6d6b65;
+  --rule: #e4e1d9;
+  --line: #cfcbc0;
+  --wash: #efede7;
+  --accent: #2f4b8f;
+  --action: #1d1e21;
+  --on-action: #fbfaf7;
+  --hover: #33353a;
+  --tint: #e8edf7;
+  --switch: #cfcbc0;
+  --success: #2b7250;
+  --error: #b3261e;
   --warning: #fbece4;
-  --radius: 6px;
-  --shadow: 0 1px 3px #26180009, 0 7px 22px #3f2c1014, 0 22px 56px #3f2c100d;
+  --radius: 10px;
+  --shadow: 0 1px 2px #1d1e210a, 0 12px 32px #1d1e2114;
   --song: "Songti SC", STSong, "Noto Serif CJK SC", "Source Han Serif SC", SimSun, serif;
   --serif: "Iowan Old Style", "Palatino Linotype", Georgia, var(--song);
-  --book: Baskerville, "Iowan Old Style", "Times New Roman", var(--song);
-  --text: -apple-system, BlinkMacSystemFont, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --ease: cubic-bezier(.21,.72,.25,1);
+  --book: "Iowan Old Style", "Charter", Georgia, var(--song);
+  --text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --ease: cubic-bezier(.2,.8,.2,1);
 }
 @media (prefers-color-scheme: dark) {
   ${selector} {
-    --paper: #24211d;
-    --canvas: #1e1b18;
-    --raised: #302c28;
+    --paper: #1c1e22;
+    --canvas: #151619;
+    --raised: #25282d;
     --reading-ink: ${readingInk.dark};
-    --rail-paper: #1a2527;
-    --rail-ink: #b8c9c9;
-    --rail-line: #344042;
-    --settings-paper: #232220;
-    --settings-rule: #423f39;
-    --ink: #eee9df;
-    --muted: #c6bdb0;
-    --rule: #403b33;
-    --line: #524b41;
-    --wash: #302c26;
-    --accent: #f88f70;
-    --action: #ee8263;
-    --on-action: #321b13;
-    --hover: #ff9c80;
-    --tint: #492e25;
-    --switch: #938779;
-    --success: #9ed4b8;
-    --warning: #402b25;
-    --error: #ffa08d;
-    --shadow: 0 1px 3px #08080733, 0 10px 35px #0808074a;
+    --rail-paper: #181a1d;
+    --rail-ink: #c9c7c0;
+    --rail-line: #2c2f35;
+    --settings-paper: #1c1e22;
+    --settings-rule: #2c2f35;
+    --ink: #eceae4;
+    --muted: #a09e97;
+    --rule: #2c2f35;
+    --line: #3c4048;
+    --wash: #25282d;
+    --accent: #a9bef5;
+    --action: #eceae4;
+    --on-action: #16171a;
+    --hover: #ffffff;
+    --tint: #232b3d;
+    --switch: #3c4048;
+    --success: #8fd4ae;
+    --warning: #3a2224;
+    --error: #ff9f95;
+    --shadow: 0 1px 2px #00000033, 0 16px 40px #00000059;
   }
 }
 `;

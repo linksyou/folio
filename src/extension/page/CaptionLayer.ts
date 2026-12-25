@@ -31,14 +31,16 @@ export class CaptionLayer {
     style.textContent = `
       :host{all:initial;position:fixed!important;z-index:2147483645!important;display:block;
         transform:translate(-50%,-100%);pointer-events:none!important;text-align:center;
-        color:#fffdf7;font:500 clamp(15px,2vw,26px)/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
+        color:#fff;font:500 clamp(15px,2vw,26px)/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
       :host([hidden]),span:empty{display:none!important}
-      span{display:block;margin:2px auto;padding:.14em .52em;width:fit-content;max-width:100%;
-        box-sizing:border-box;background:rgba(17,15,13,var(--folio-opacity,.8));text-shadow:0 1px 3px #000b;border-radius:5px;
+      span{display:block;margin:3px auto;padding:0 .3em;width:fit-content;max-width:100%;
+        box-sizing:border-box;text-shadow:0 1px 2px #000a,0 0 12px #0006;
         text-wrap:balance;overflow-wrap:anywhere;white-space:pre-line}
-      .original{font-size:.82em;color:#f3eee4}
+      .original{font-size:.82em;color:#f2f2f0;font-weight:500}
+      .translation{font-size:1.1em;font-weight:600;letter-spacing:.02em}
     `;
     this.original.className = "original";
+    this.translation.className = "translation";
     root.append(style, this.original, this.translation);
     this.controls = new CaptionControls(root, next => {
       this.appearance(next);

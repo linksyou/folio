@@ -151,6 +151,9 @@ export function serializeInline(nodes: Node[], source: string, reader: Reader) {
   function visit(node: Node, whole: boolean): string {
     if (node.nodeType !== 1) return reader.text(node);
     const element = node as Element;
+    // A line break inside a paragraph is whitespace in the model input, not a
+    // structure marker, so both lines translate as one run.
+    if (element.localName === "br") return reader.text(element) || " ";
     const text = reader.text(element);
     if (!text) return "";
     if (reader.protectedElement(element)) return marker(literal(element, text));

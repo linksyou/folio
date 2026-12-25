@@ -93,7 +93,6 @@ function eligible(element: HTMLElement, nodes: Node[], source: string, reader: R
     const identifier = main?.querySelector("p code:not([data-folio] code), p kbd:not([data-folio] kbd)");
     if (identifier?.textContent?.trim() === prose) return false;
   }
-  if (plain && !element.closest("a") && element.matches(SEMANTIC_SELECTOR)) return true;
   const links: Element[] = [];
   for (const node of nodes) {
     if (node.nodeType !== node.ELEMENT_NODE) continue;
@@ -111,19 +110,31 @@ function eligible(element: HTMLElement, nodes: Node[], source: string, reader: R
   if (linkDensity >= 0.8 && !(heading && linkTexts.length <= 1)) return false;
   if (title || reader.layout && element.matches(reader.layout.roots)) return true;
 
-  // A styled inline wrapper may own a short run inside a semantic paragraph.
-  if (element.matches(SEMANTIC_SELECTOR) || element.parentElement?.closest(SEMANTIC_SELECTOR)
-    || element.matches("figcaption, caption")) return true;
-  if (!reader.boundary(element)) return false;
-  if (prose.length >= 24) return true;
-
   const letters = prose.match(/\p{L}/gu) ?? [];
   const words = prose.match(/\p{L}+/gu) ?? [];
+  const inContent = !!element.closest(CONTENT_ROOT_SELECTOR);
+  const bodyFallback = !reader.hasContentRoot();
+  const interactive = !!element.closest(INTERACTIVE_SELECTOR);
+  if (element.matches(SEMANTIC_SELECTOR)) {
+    // Inside main/article a semantic element is a paragraph. Elsewhere (body
+    // fallback, page headers) only substantial prose or a title counts; a bare
+    // list item or table cell there is usually a menu entry or a label.
+    return inContent || bodyFallback
+      || (letters.length >= 4 && (element.matches(HEADING_SELECTOR) || reader.headingStyle(element)))
+      || (prose.length >= 24 && letters.length >= 12);
+  }
+  // A styled inline wrapper may own a short run inside a semantic paragraph.
+  if (element.parentElement?.closest(SEMANTIC_SELECTOR) || element.matches("figcaption, caption")) {
+    return !interactive && letters.length >= 4;
+  }
+  if (!reader.boundary(element) || interactive) return false;
+  if (prose.length >= 24 && letters.length >= 12) return true;
+
   const shortPhrase = letters.length >= 4 && (words.length >= 2 || /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(prose));
   // Short generic labels need an explicit content/title signal. This avoids
   // turning every unmarked toolbar label into a paragraph.
-  return (letters.length >= 2 && reader.headingStyle(element))
-    || (shortPhrase && !!element.closest(CONTENT_ROOT_SELECTOR));
+  return (letters.length >= 4 && reader.headingStyle(element))
+    || (shortPhrase && inContent);
 }
 
 export function sameRange(left: SourceRange, right: SourceRange): boolean {

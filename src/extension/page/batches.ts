@@ -54,11 +54,18 @@ function pack(candidates: Chunk[], limit: number, priority: TranslationPriority)
   const chunks: Chunk[] = [];
   for (const chunk of candidates) {
     if (chunks.length && chunk.block.element.getRootNode() !== chunks[0].block.element.getRootNode()) break;
-    // Long paragraphs get an independent plain-text stream, never a JSON tail.
-    if (chunk.block.retryAlone || chunk.block.chunks.length > 1 || chunk.text.length > short) {
+    // A retry or a split paragraph must travel alone: its reply decides whether
+    // the whole block is retried, and its chunks cannot share one JSON object.
+    if (chunk.block.retryAlone || chunk.block.chunks.length > 1) {
       if (!chunks.length) chunks.push(chunk);
       break;
     }
+    // A long paragraph heads its own request as the first JSON key, so it still
+    // streams, and short passages that follow ride along in the same request
+    // instead of each paying for the full prompt. One that arrives later starts
+    // the next batch.
+    const long = chunk.text.length > short;
+    if (long && chunks.length) break;
     if (chars + chunk.text.length > maxChars) break;
     chunks.push(chunk);
     chars += chunk.text.length;

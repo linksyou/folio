@@ -9,7 +9,7 @@ import type { QuickSource } from "./quick-sources.js";
 const css = readingTheme("section") + `
 :host{all:initial;color-scheme:light dark;position:fixed;z-index:2147483646;max-width:calc(100vw - 20px);display:block;direction:ltr}
 *{box-sizing:border-box}section{font:400 14px/1.65 var(--text);color:var(--ink);letter-spacing:normal;background:var(--paper);
-border:1px solid #85999750;box-shadow:0 4px 18px #14282518,0 1px 3px #14282512;border-radius:16px}
+border:1px solid var(--line);box-shadow:var(--shadow);border-radius:14px}
 section.open{width:100%;padding:10px 12px;border-radius:15px}
 div{display:flex;align-items:center;gap:2px;flex-wrap:wrap}span{font-size:12px;color:var(--muted);margin-inline-end:auto;line-height:1.4}
 button{appearance:none;background:transparent;color:var(--accent);font:500 13px/1 system-ui;
@@ -19,7 +19,7 @@ button.close{font:400 20px/1 system-ui;color:var(--muted)}
 section:not(.open){display:flex;align-items:center}section:not(.open)>button{border-radius:50%}
 section:not(.open)>button:first-child{color:var(--on-action);background:var(--action);border-radius:50%;font:600 14px/1 system-ui}
 p,textarea{display:block;margin:5px 3px 4px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:min(42vh,280px,var(--room));overflow:auto;overscroll-behavior:contain;user-select:text;cursor:text;
-font:400 16px/1.7 "Songti SC",Georgia,serif}textarea{appearance:none;field-sizing:content;resize:none;min-height:1lh;width:calc(100% - 6px);padding:0;
+font:400 16px/1.7 var(--text)}textarea{appearance:none;field-sizing:content;resize:none;min-height:1lh;width:calc(100% - 6px);padding:0;
 background:var(--paper);color:inherit;border:0;outline:1px solid var(--accent);outline-offset:3px;border-radius:3px}
 button svg{width:16px;height:16px;display:block;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round}
 button.primary{color:var(--on-action);background:var(--action)}

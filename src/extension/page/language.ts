@@ -35,7 +35,6 @@ const TRADITIONAL_HAN = new Set(Array.from(
 ));
 for (const character of [...SIMPLIFIED_HAN, ...TRADITIONAL_HAN]) NEUTRAL_HAN.delete(character);
 
-const CHINESE_MARKERS = ["的", "了", "是", "在", "和", "可以", "需要", "没有", "沒有", "已经", "已經", "因为", "因為", "所以", "但是", "这个", "這個", "我们", "我們"];
 const LATIN_MARKERS: Record<"en" | "fr" | "de" | "es", ReadonlySet<string>> = {
   en: new Set("the this that these those with from which their they our your are is and for to of have has was were will not".split(" ")),
   fr: new Set("le la les des du une dans pour avec sur pas est sont nous vous aux cette ces leur leurs mais qui que et".split(" ")),
@@ -51,9 +50,6 @@ function hintBase(hint: string | undefined): string | undefined {
 /** True only when local evidence is strong enough to leave the original visible. */
 export function isAlreadyTargetLanguage(text: string, target: TargetLanguage, languageHint?: string): boolean {
   const normalized = text.normalize("NFC");
-  // A Latin letter rules out all-Han text. Avoid materializing per-character
-  // arrays for every paragraph on the common English-to-Chinese path.
-  if ((target === "zh-CN" || target === "zh-TW") && LATIN.test(normalized)) return false;
   const letters = Array.from(normalized).filter((character) => LETTER.test(character));
   if (!letters.length) return true;
 
@@ -62,12 +58,31 @@ export function isAlreadyTargetLanguage(text: string, target: TargetLanguage, la
   const kana = letters.filter((character) => KANA.test(character));
   const hangul = letters.filter((character) => HANGUL.test(character));
   if (target === "zh-CN" || target === "zh-TW") {
-    if (han.length !== letters.length || han.length < 12 || hint === "ja" || hint === "ko") return false;
+    // Chinese pages routinely mix Latin product names, code and numbers into
+    // otherwise Chinese prose. Judge the script balance and simplified or
+    // traditional usage, not a per-character whitelist: real paragraphs use
+    // characters no fixed list covers.
+    if (hint === "ja" || hint === "ko") return false;
+    if (han.length < 2) return false;
+    // Any kana or Hangul in a Han run points to Japanese or Korean, unless the
+    // page already declares Chinese.
+    if ((kana.length || hangul.length) && hint !== "zh" && hint !== target) return false;
+    const other = letters.length - han.length;
+    if (han.length < other * 0.75) return false;
     const native = target === "zh-CN" ? SIMPLIFIED_HAN : TRADITIONAL_HAN;
     const foreign = target === "zh-CN" ? TRADITIONAL_HAN : SIMPLIFIED_HAN;
-    if (han.some((character) => foreign.has(character)
-      || (!native.has(character) && !NEUTRAL_HAN.has(character)))) return false;
-    return CHINESE_MARKERS.filter((marker) => normalized.includes(marker)).length >= 2;
+    let own = 0;
+    let different = 0;
+    for (const character of han) {
+      if (native.has(character)) own += 1;
+      else if (foreign.has(character)) different += 1;
+    }
+    // A lone traditional character or a quoted traditional word in simplified
+    // prose is common; a run of them means the paragraph is in the other
+    // script. Shared and unlisted characters dilute the ratio, so a genuinely
+    // traditional paragraph still lands well above the threshold.
+    return !((different >= 2 || (different >= 1 && han.length <= 4))
+      && different / han.length >= 0.2 && different > own * 0.5);
   }
   if (target === "ja") {
     return han.length + kana.length === letters.length && kana.length >= 8 && kana.length / letters.length >= 0.3

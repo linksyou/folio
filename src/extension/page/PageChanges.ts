@@ -138,6 +138,9 @@ export class PageChanges {
   // Bulk discovery already replaces the array. Remove a batch of obsolete
   // blocks from the index immediately and compact the array only once.
   private retire(block: PageBlock): void {
+    // A retired preview above the reader shrinks the page; hold the paragraph
+    // being read while the output is removed.
+    const restore = block.output ? this.session.viewport.readingPlace(this.session.blocks, [block]) : undefined;
     block.status = "superseded";
     this.session.viewport.remove(block);
     const identity = this.identities.get(block.key);
@@ -147,6 +150,7 @@ export class PageChanges {
     block.translatedChunks.clear();
     block.output?.remove();
     block.output = undefined;
+    restore?.();
     this.session.cache.delete(block.key);
     this.session.presentation.showSource(block);
     this.scheduler.invalidate(block);

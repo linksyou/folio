@@ -45,7 +45,9 @@ export const extractionCases = [
   { name: "inline code remains attached to prose", html: "<p>Run <code>npm test</code> to verify the package.</p>", expected: ["Run npm test to verify the package."] },
   { name: "code-only and editable areas are excluded", html: `<pre><code>${paragraph}</code></pre><code>${paragraph}</code><p><span><code>${paragraph}</code></span></p><section contenteditable="true"><p>${paragraph}</p></section><textarea>${paragraph}</textarea>`, expected: [] },
   { name: "known non-content regions remain excluded", html: `<nav><p>${paragraph}</p></nav><aside><p>${paragraph}</p></aside><footer><p>${paragraph}</p></footer><div role="dialog"><p>${paragraph}</p></div>`, expected: [] },
-  { name: "line breaks maintain independent anchors", html: "<p>First sentence.<br>Second sentence.</p>", expected: ["First sentence.", "Second sentence."] },
+  { name: "line breaks stay inside one paragraph", html: "<p>First sentence.<br>Second sentence.</p>", expected: ["First sentence. Second sentence."] },
   { name: "nested list preserves document order without duplication", html: "<ul><li>Outer passage.<ul><li>Nested passage.</li></ul>Tail passage.</li></ul>", expected: ["Outer passage.", "Nested passage.", "Tail passage."] },
+  { name: "form and tab labels are omitted", html: `<label>Email address</label><legend>Shipping details</legend><summary>More information</summary><div role="tablist"><div role="tab">Overview</div></div><div role="option">Choice one</div><div role="tooltip">Helpful hint</div><div role="switch">Dark mode</div><div role="checkbox">Accept terms</div><div role="radio">Option A</div><p>${paragraph}</p>`, expected: [paragraph] },
+  { name: "line break with inline markup stays one paragraph", html: "<p>First <em>important</em> line.<br>Second line with <code>code</code>.</p>", expected: ["First important line. Second line with code."] },
   { name: "generated output is not source", html: "<p>Original sentence.<span data-folio='translation'>Generated text.</span></p>", expected: ["Original sentence."] },
 ] satisfies Array<{ name: string; html: string; expected: string[] }>;

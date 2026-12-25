@@ -56,7 +56,14 @@ export class PageOutput {
     const text = restoreProtectedText(parts.join(chunkSeparator(this.session.targetLanguage)).trim(), block.range.protectedText ?? [], true);
     // Do not flash a second copy of a short name while the stream is
     // still an unchanged prefix of the original.
-    if (text && !(block.source.length <= 48 && block.source.startsWith(text))) this.insertOutput(block, text, "stream");
+    if (!text || (block.source.length <= 48 && block.source.startsWith(text))) return;
+    // A revised stream that is shorter than what is already on screen would
+    // pull every following paragraph upwards and then back down when it grows
+    // again. Keep the longer provisional text; the final reply replaces it
+    // with a held position.
+    const shown = normalize(block.output?.textContent ?? "");
+    if (shown.length > text.length) return;
+    this.insertOutput(block, text, "stream");
   }
 
   acceptBatch(batch: Batch, translations: Translation[], settingsRevision: string): void {

@@ -160,7 +160,7 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
   await settings.reload();
   await settings.locator("a[href='#appearance-settings']").click();
   await settings.locator('#swatches [data-color="blue"][aria-pressed=true]').waitFor();
-  await settings.getByRole("button", {name:"青黛（默认）"}).click();
+  await settings.getByRole("button", {name:"靛（默认）"}).click();
   await eventually(async () => worker.evaluate(async () => {
     const style = (await chrome.storage.local.get("translationAppearance")).translationAppearance as TranslationStyle;
     return !style.ink && !style.textColor && style.family === "song" && style.leading === 1.7

@@ -51,28 +51,28 @@ svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: 
 .folio-mark { position: relative; display: block; width: var(--brand-width, 79px); aspect-ratio: 117/42; }
 .folio-mark::before, .folio-mark::after { content: ""; display: block; position: absolute; }
 .folio-mark::before { inset: 0; background: currentColor; mask: url(lettering.svg) center / contain no-repeat; }
-.folio-mark::after { top: 0; left: 66.58%; width: 7%; aspect-ratio: 1; border-radius: 50%; background: var(--action); }
-/* A single proofreader's mark follows the selected word without changing its hit target. */
-.proof-choices { position: relative; display: flex; --step: 68px; --choice: 0; }
+.folio-mark::after { top: 0; left: 66.58%; width: 7%; aspect-ratio: 1; border-radius: 50%; background: var(--accent); }
+/* Segmented choices: a quiet well with a raised pill behind the active item. */
+.proof-choices { position: relative; display: flex; --step: 68px; --choice: 0; padding: 3px; border-radius: 10px; background: var(--wash); }
 .proof-choices::after {
-  content: ""; position: absolute; top: 50%; left: 0; width: var(--step); height: 38px;
-  pointer-events: none; background: var(--action);
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 70 38' preserveAspectRatio='none'%3E%3Cpath d='M51 4C39-.5 11 4 4 16-5 33 25 37 46 34 77 29 74 8 48 5 36 3 25 6 22 7' fill='none' stroke='black' stroke-width='1.55' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
-  transform: translate3d(calc(100% * var(--choice)), -50%, 0); transition: transform .17s var(--ease);
+  content: ""; position: absolute; top: 3px; left: 3px; width: calc(var(--step) - 6px); height: calc(100% - 6px);
+  pointer-events: none; background: var(--paper); border-radius: 7px; box-shadow: 0 1px 2px #0000001a;
+  transform: translate3d(calc(100% * var(--choice)), 0, 0); transition: transform .17s var(--ease);
 }
 .proof-choices > :is(button, label) {
-  position: relative; width: var(--step); height: 44px; border: 0; padding: 0;
+  position: relative; z-index: 1; width: var(--step); height: 32px; border: 0; padding: 0;
   color: var(--muted); background: transparent; display: grid; place-items: center; font-weight: 500;
-  -webkit-tap-highlight-color: transparent;
+  -webkit-tap-highlight-color: transparent; border-radius: 7px;
 }
-.proof-choices > :is(button:active,label:active) { color: var(--accent); }
+.proof-choices > :is(button:active,label:active) { color: var(--accent); transform: none; }
 .proof-choices > :is([aria-pressed="true"], label:has(:checked)) { color: var(--ink); font-weight: 600; }
 @media (hover:hover) and (pointer:fine) {
-  .proof-choices > :is(button:enabled,label):hover { color: var(--accent); background: transparent; }
+  .proof-choices > :is(button:enabled,label):hover { color: var(--ink); background: transparent; }
 }
 @media (forced-colors: active) {
   .folio-mark { color: CanvasText; forced-color-adjust: none; }
   .proof-choices > :is([aria-pressed="true"], label:has(:checked)) { text-decoration: underline; }
+  .proof-choices::after { display: none; }
 }
 .switch {
   flex: none; appearance: none; display: block; padding: 3px; background: var(--switch); border: 0;
