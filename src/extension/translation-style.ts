@@ -1,3 +1,5 @@
+import { readingInk } from "./theme.js";
+
 /** Local presentation preferences. They never enter prompts or translation cache keys. */
 export const STYLE_STORAGE_KEY = "translationAppearance";
 export const STYLE_PRESETS = {
@@ -8,8 +10,8 @@ export const STYLE_PRESETS = {
 } as const;
 export const FONT_SCALES = [0.9, 1, 1.1, 1.25] as const;
 export const DEFAULT_TRANSLATION_COLORS = {
-  light: { textColor: "#26221e", backgroundColor: "#f7e8dc" },
-  dark: { textColor: "#eee9df", backgroundColor: "#3c2b24" },
+  light: { textColor: readingInk.light, backgroundColor: "#f7e8dc" },
+  dark: { textColor: readingInk.dark, backgroundColor: "#3c2b24" },
 } as const;
 
 /** Preset inks follow the theme. A manually selected color stays literal. */
@@ -34,6 +36,13 @@ export interface TranslationStyle {
 export const DEFAULT_TRANSLATION_STYLE: Readonly<TranslationStyle> = {
   preset: "border", fontScale: 1,
 };
+
+/** Keep the small Aa marks in the popup and settings in sync with saved colors. */
+export function sampleInk(element: HTMLElement, style: TranslationStyle) {
+  const ink = style.ink ? INKS[style.ink] : readingInk;
+  element.style.setProperty("--sample-light", style.textColor ?? ink.light);
+  element.style.setProperty("--sample-dark", style.textColor ?? ink.dark);
+}
 
 export function normalizeHexColor(value: unknown): string | undefined {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toLowerCase() : undefined;
@@ -61,6 +70,13 @@ export function normalizeTranslationStyle(value: unknown): TranslationStyle {
   };
 }
 
+// A page (or a panel in it) may invert the system theme. Use the inherited
+// foreground as a polarity hint, without layout reads for each paragraph.
+const pageInk = [1, 3, 5].map(offset => {
+  const channel = (hex: string) => parseInt(hex.slice(offset, offset + 2), 16);
+  return `clamp(${channel(readingInk.light)}, var(--folio-polarity), ${channel(readingInk.dark)})`;
+}).join(" ");
+
 /** Selector is a fixed application-owned selector, never a value read from storage. */
 export function translationStyleCss(
   value: TranslationStyle,
@@ -68,18 +84,18 @@ export function translationStyleCss(
 ): string {
   const style = normalizeTranslationStyle(value);
   const tones = style.ink ? INKS[style.ink] : undefined;
+  const adaptive = !style.textColor && !tones && !style.backgroundColor && style.preset !== "background";
   const family = style.family === "song" ? '"Songti SC", STSong, "Noto Serif CJK SC", SimSun, serif'
     : style.family === "sans" ? 'system-ui, "PingFang SC", "Microsoft YaHei", sans-serif' : "";
   const decoration: Record<TranslationStyle["preset"], string> = {
-    border: "padding-inline-start: .7em; border-inline-start: 1.5px solid var(--folio-accent); color: inherit;",
+    border: "padding-inline-start: .7em; border-inline-start: 1.5px solid var(--folio-accent);",
     background: "padding: .55em .75em; border-radius: .4em; background-color: var(--folio-background);",
     underline: "text-decoration: underline; text-decoration-color: var(--folio-accent); text-decoration-thickness: 1px; text-underline-offset: .22em;",
-    plain: "color: inherit; color: color-mix(in srgb, currentColor 57%, var(--folio-ink));",
+    plain: "",
   };
   return `
     ${selector} {
       --folio-accent: #cc725d;
-      --folio-ink: #905441;
       --folio-text: ${style.textColor ?? tones?.light ?? DEFAULT_TRANSLATION_COLORS.light.textColor};
       --folio-background: ${style.backgroundColor ?? DEFAULT_TRANSLATION_COLORS.light.backgroundColor};
       box-sizing: border-box;
@@ -101,8 +117,14 @@ export function translationStyleCss(
       overflow-wrap: anywhere;
       ${decoration[style.preset]}
       ${style.backgroundColor ? "background-color: var(--folio-background); padding: .55em .75em; border-radius: .4em;" : ""}
-      ${style.textColor || style.ink || style.backgroundColor ? "color: var(--folio-text);" : ""}
     }
+    ${adaptive ? `
+    @supports (color: rgb(from currentColor r g b)) {
+      ${selector}:not([data-folio-single]) {
+        --folio-polarity: calc((r * .2126 + g * .7152 + b * .0722 - 127) * 255);
+        color: rgb(from currentColor ${pageInk} / 1);
+      }
+    }` : ""}
     ${selector}[aria-busy="true"] { opacity: .88; }
     :where(h1,h2,h3,[role=heading]) > ${selector}:not([data-folio-single]) {
       font-size: ${Math.round(style.fontScale * 84)}%;
@@ -122,7 +144,6 @@ export function translationStyleCss(
     @media (prefers-color-scheme: dark) {
       ${selector} {
         --folio-accent: #e59278;
-        --folio-ink: #e1b5a8;
         --folio-text: ${style.textColor ?? tones?.dark ?? DEFAULT_TRANSLATION_COLORS.dark.textColor};
         --folio-background: ${style.backgroundColor ?? DEFAULT_TRANSLATION_COLORS.dark.backgroundColor};
       }

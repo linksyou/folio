@@ -16,11 +16,26 @@
           <span class="folio-mark" aria-hidden="true"></span><span class="sr-only">Folio</span>
         </a>
         <nav class="settings-nav" aria-label="设置分类">
-          <a href="#connection-settings" data-title="翻译模型"><span>模型</span></a>
-          <a href="#appearance-settings" data-title="阅读"><span>阅读</span></a>
-          <a href="#reading-settings" data-title="术语表"><span>术语</span></a>
-          <a href="#caption-settings" data-title="字幕"><span>字幕</span></a>
-          <a href="#cache-settings" data-title="网站与数据"><span>网站</span></a>
+          <a href="#connection-settings" data-title="翻译模型">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h9m5 0h4M3 17h4m5 0h9"/><circle cx="14.5" cy="7" r="2.4"/><circle cx="9.5" cy="17" r="2.4"/></svg>
+            <span>模型</span>
+          </a>
+          <a href="#appearance-settings" data-title="阅读">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5c3.6-1.4 7-.9 10 1.1 3-2 6.4-2.5 10-1.1v14c-3.6-1.4-7-.9-10 1.1-3-2-6.4-2.5-10-1.1zM12 6v14"/></svg>
+            <span>阅读</span>
+          </a>
+          <a href="#reading-settings" data-title="术语表">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18l-7-4-7 4zM9 8h6m-6 4h4"/></svg>
+            <span>术语</span>
+          </a>
+          <a href="#caption-settings" data-title="字幕">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M6 12h2m3 0h7M6 16h7m3 0h2"/></svg>
+            <span>字幕</span>
+          </a>
+          <a href="#cache-settings" data-title="网站与数据">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.25" ry="9.5"/><path d="M3 12h18"/></svg>
+            <span>网站</span>
+          </a>
         </nav>
         <button id="connection-switch" type="button" class="text-button" aria-label="切换模型连接" title="切换模型连接" aria-haspopup="dialog">
           <span id="host-state" class="connection-pill pending" role="status">正在连接</span><span class="switch-label">切换连接</span>
@@ -83,7 +98,6 @@
               <div>
                 <h2 id="chatgpt-title">ChatGPT 账号</h2>
               </div>
-              <span id="plan-badge" class="badge" hidden>使用 ChatGPT 计划</span>
             </div>
             <div class="account-card">
               <div class="account-copy">
@@ -92,7 +106,7 @@
                   <strong id="auth-summary">正在读取账号…</strong>
                 </div>
               </div>
-              <select id="profile" aria-label="ChatGPT 账号">
+              <select id="profile" aria-label="ChatGPT 账号" hidden>
                 <option value="">等待连接</option>
               </select>
             </div>
@@ -100,7 +114,7 @@
               <button id="login" class="primary" type="button">登录 ChatGPT</button>
               <button id="login-new" type="button">登录其他账号</button>
               <button id="cancel-login" type="button" hidden>取消登录</button>
-              <button id="logout" class="quiet" type="button">退出</button>
+              <button id="logout" class="quiet" type="button" hidden>退出</button>
               <a id="usage-link" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" hidden>管理用量</a>
             </div>
             <div class="model-grid">
@@ -148,7 +162,6 @@
                 <select id="custom-reasoning" aria-label="思考强度"><option value="auto">自动</option></select>
               </label>
             </div>
-            <p class="sr-only">选「自动」时不指定推理强度。手动设置前，请确认接口与模型支持。</p>
           </section>
         </div>
           <div class="settings-card tuning">
@@ -184,13 +197,13 @@
             <button id="term-add" class="text-button" type="button">＋ 添加术语</button>
           </div>
           <label id="term-raw" class="field" hidden>
-            <span id="glossary-help" class="muted">每行一组，原词 = 译法</span>
-            <textarea rows="7" id="glossary" spellcheck="false" maxlength="4000" aria-describedby="glossary-help glossary-error" placeholder="pull request = 拉取请求&#10;cache hit = 缓存命中"></textarea>
+            <span id="glossary-help" class="sr-only">每行一组，原词 = 译法</span>
+            <textarea rows="7" id="glossary" spellcheck="false" maxlength="4000" aria-describedby="glossary-error" placeholder="原词 = 译法"></textarea>
           </label>
           <p id="glossary-error" role="alert" class="problem" hidden></p>
           <details class="term-sample">
             <summary>试匹配</summary>
-            <input id="term-sample" type="text" maxlength="2000" aria-label="测试术语匹配" autocomplete="off" spellcheck="false" placeholder="输入原文，在本机匹配">
+            <input id="term-sample" type="text" maxlength="2000" aria-label="测试术语匹配" autocomplete="off" spellcheck="false" placeholder="输入原文">
             <output id="term-matches" for="term-sample glossary"></output>
           </details>
         </section>
@@ -295,15 +308,20 @@
           <i class="film-track" aria-hidden="true"></i>
         </div>
       </section>
-      <section id="cache-settings" class="pane-grid" aria-label="网站与数据" hidden>
+      <section id="cache-settings" aria-label="网站与数据" hidden>
         <div class="settings-card cache-sheet">
-          <label class="setting-toggle"><span>保存网页译文</span><input id="cache-enabled" class="switch" type="checkbox" role="switch" checked disabled></label>
-          <p id="cache-summary" class="muted"></p>
-          <details class="muted"><summary>本机保存 30 天</summary>
-            <p>保留网站、内容指纹和译文。译文可能含私人信息。</p>
-          </details>
-          <label class="field" hidden><span>网站缓存</span><select id="cache-origin" disabled aria-label="选择要清除缓存的网站"></select></label>
-          <div class="button-row" hidden><button id="cache-clear-site" type="button" disabled>清除此网站</button><button class="danger-text" id="cache-clear-all" type="button" disabled>清除全部缓存</button></div>
+          <label class="setting-toggle">
+            <span>保存网页译文</span>
+            <input id="cache-enabled" class="switch" type="checkbox" role="switch" aria-describedby="cache-summary" checked disabled>
+          </label>
+          <div class="cache-tools" hidden>
+            <select id="cache-origin" disabled aria-label="选择要清除缓存的网站"></select>
+            <button id="cache-clear-site" type="button" disabled>清除此站</button>
+          </div>
+          <div class="cache-total">
+            <p id="cache-summary" class="muted"></p>
+            <button class="text-button danger-text" id="cache-clear-all" type="button" hidden disabled>清除全部缓存</button>
+          </div>
           <p id="cache-status" class="setting-status" role="status"></p>
           <div class="setting-toggle" id="books-summary" hidden>
             <span id="books-count"></span>
@@ -326,7 +344,7 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg>
           </button>
         </div>
-        <p>在试用包的解压目录打开终端，运行</p>
+        <p>在解压目录运行</p>
         <code id="guide-command">node scripts/install-host.mjs --browser chrome</code>
         <p class="muted">macOS 或 Linux · Node.js 22.12+</p>
         <div class="button-row">

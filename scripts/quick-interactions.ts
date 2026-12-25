@@ -295,7 +295,11 @@ export async function exerciseQuick({web,popup,worker,open,snap,eventually,pass}
   await scope.fill(":has(input)");
   await click("#scope-form button");
   assert(await scope.evaluate((el:HTMLInputElement)=>!el.checkValidity()));
+  assert(await popup.locator("#scope-error").isVisible());
+  assert.equal(await scope.getAttribute("aria-invalid"), "true");
   await scope.fill("#limited");
+  assert(await popup.locator("#scope-error").isHidden());
+  assert(await scope.evaluate((el:HTMLInputElement)=>el.checkValidity()));
   await click("#scope-form button");
   await eventually(async()=>await scope.isEnabled() && await worker.evaluate(async()=> ((await chrome.storage.local.get("folio.sitePreferences"))["folio.sitePreferences"] as Record<string,{selector?:string}>)?.["https://github.com"]?.selector === "#limited"),"scope persisted");
   await click("#more summary");

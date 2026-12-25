@@ -1,4 +1,4 @@
-import { readingTheme } from "../src/extension/theme.js";
+import { readingInk, readingTheme } from "../src/extension/theme.js";
 import { captionCeiling } from "../src/extension/files/cue-fit.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,7 +18,9 @@ test("small text, toolbar selections and field hints remain legible in both them
   for (const [, block] of palettes) {
     const palette = Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[\da-f]{6});/gi)].map(([, key, hex]) => [key, luminance(hex)]));
     for (const pair of ["on-action/action", "accent/tint", "accent/paper", "accent/wash", "ink/canvas",
-      "ink/paper", "muted/paper", "muted/canvas", "muted/wash", "success/tint", "error/warning"]) {
+      "ink/paper", "muted/paper", "muted/canvas", "muted/wash", "success/tint", "error/warning",
+      "rail-ink/rail-paper", "ink/rail-paper", "accent/rail-paper", "ink/settings-paper", "muted/settings-paper",
+      "reading-ink/paper", "reading-ink/settings-paper", "reading-ink/canvas", "reading-ink/tint"]) {
       const [a, b] = pair.split("/").map(name => palette[name]);
       const ratio = (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
       assert(ratio >= 4.5, pair+" contrast "+ratio);
@@ -29,7 +31,7 @@ test("small text, toolbar selections and field hints remain legible in both them
 });
 
 test("each ink is readable on both the paper and tinted preview surfaces",()=>{
-  for (const [ink,palette] of Object.entries(INKS)) {
+  for (const [ink,palette] of Object.entries({default:readingInk, ...INKS})) {
     const css = translationStyleCss(normalizeTranslationStyle({ink,preset:"background"}));
     for (const theme of ["light","dark"] as const) {
       assert(css.includes(palette[theme]));

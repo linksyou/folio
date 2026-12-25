@@ -214,6 +214,9 @@ body { min-height: 100dvh; background: var(--canvas); }
   position: relative; font: 500 1em/var(--leading) var(--reading-font);
   margin-top: calc(7px * var(--zoom)); letter-spacing: .025em;
 }
+#reading:not(.only-translation) #passages :is(.passage, .heading) .result {
+  color: var(--reading-ink);
+}
 #passages .passage .result.brief { text-wrap: balance; }
 #passages .heading { margin: 0 0 1.6em; }
 #passages .heading .source { font: 400 1.7em/1.22 var(--book); letter-spacing: -.018em; text-wrap: balance; }

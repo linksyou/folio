@@ -38,6 +38,10 @@ fieldset:disabled { opacity: 1; }
 .icon-button { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; color: var(--muted); }
 svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.65; width: 20px; height: 20px; flex: none; }
 .muted, .section-caption, .sidebar-note, .badge { color: var(--muted); font-size: 13px; }
+.ink-sample { color: var(--sample-light, var(--reading-ink)); }
+@media (prefers-color-scheme: dark) {
+  .ink-sample { color: var(--sample-dark, var(--reading-ink)); }
+}
 .problem, .danger-text, .error { color: var(--error); }
 .error, .notice { padding: 11px 14px; border-radius: var(--radius); background: var(--warning); }
 .notice { background: var(--tint); color: var(--accent); }

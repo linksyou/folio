@@ -1,5 +1,5 @@
 import { DISPLAY_STORAGE_KEY, resolveDisplayMode, saveDisplayMode } from "./display-settings.js";
-import { normalizeTranslationStyle, STYLE_PRESETS, STYLE_STORAGE_KEY } from "./translation-style.js";
+import { normalizeTranslationStyle, sampleInk, STYLE_PRESETS, STYLE_STORAGE_KEY } from "./translation-style.js";
 import { required } from "./ui.js";
 
 /** Appearance is browser-local. A disconnected host must not lock these controls. */
@@ -42,6 +42,7 @@ export function popupDisplay(error: (message?:string) => void) {
   function render(raw: unknown) {
     styleRevision++;
     style = normalizeTranslationStyle(raw);
+    sampleInk(sample, style);
     sample.dataset.preset = choice.value = style.preset;
   }
   void chrome.storage.local.get(STYLE_STORAGE_KEY).then(data => {

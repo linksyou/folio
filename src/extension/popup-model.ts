@@ -5,6 +5,8 @@ import { pageError } from "../shared/page-feedback.js";
 export function modelChoice(refresh: () => void) {
   const trigger = required<HTMLButtonElement>("model-trigger");
   const name = required("model-name");
+  const provider = required("model-provider");
+  const usage = required("usage-row");
   const form = required<HTMLFormElement>("model-form");
   const dialog = required<HTMLDialogElement>("model-dialog");
   const field = required<HTMLInputElement>("model-input");
@@ -65,7 +67,10 @@ export function modelChoice(refresh: () => void) {
       const settings = status?.settings;
       const model = settings?.provider === "custom" ? settings.customModel : settings?.chatgptModel;
       name.textContent = model || (status ? "选择模型" : "连接设置");
-      trigger.title = model ? "切换模型 · " + model : "连接设置";
+      provider.textContent = !status ? "" : settings?.provider === "custom"
+        ? status.direct ? "本机直连 · " : "自定义 API · "
+        : `ChatGPT · ${status.auth.profile?.label ?? "未登录"} · `;
+      usage.hidden = !(settings?.provider === "chatgpt" && status?.auth.state === "signed_in" && status.auth.planEnabled);
     },
     busy(pending: boolean) {
       trigger.disabled = pending;

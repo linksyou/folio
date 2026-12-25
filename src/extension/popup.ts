@@ -5,18 +5,15 @@ import { modelChoice } from "./popup-model.js";
 import { siteControls } from "./popup-site.js";
 import { popupDisplay } from "./popup-display.js";
 import { LANGUAGES, isTargetLanguage, type TargetLanguage } from "../shared/languages.js";
-import type { ConnectionPreparation, HostStatus, PageAction, PageState } from "../shared/protocol.js";
+import type { HostStatus, PageAction, PageState } from "../shared/protocol.js";
 import type { SiteStatus } from "./site-rules.js";
 import { popupFeed } from "./page-feed.js";
 import { pageError, pageFeedback } from "../shared/page-feedback.js";
 
-const connectionSummary = required<HTMLParagraphElement>("connection-summary");
-const connectionPreparation = required<HTMLParagraphElement>("connection-preparation");
 const statusMessage = required<HTMLParagraphElement>("status-message");
 const progressText = required<HTMLParagraphElement>("progress-text");
 const progressBar = required<HTMLSpanElement>("progress-bar");
 const errorBox = required<HTMLParagraphElement>("error");
-const usageRow = required<HTMLParagraphElement>("usage-row");
 const startButton = required<HTMLButtonElement>("start");
 const stopButton = required<HTMLButtonElement>("stop");
 const retryButton = required<HTMLButtonElement>("retry");
@@ -32,7 +29,6 @@ let currentSite: SiteStatus | undefined;
 const video = popupVideo(() => currentSite, syncLanguageControl, chineseError);
 
 let hostRevision = 0;
-let preparationExpiry: ReturnType<typeof setTimeout> | undefined;
 let currentPageState: PageState | undefined;
 let pageRevision = 0;
 let pollPending = false;
@@ -187,8 +183,6 @@ async function pageAction(action: PageAction, userInitiated = true): Promise<voi
 async function loadHost(): Promise<void> {
   if (changingLanguage) return;
   const revision = ++hostRevision;
-  clearTimeout(preparationExpiry);
-  connectionPreparation.hidden = true;
   const response = await send<HostStatus>({ type: "host.request", command: { type: "status" } });
   if (revision !== hostRevision) return;
   if (response.ok) void display.sync(response.result.settings.displayMode);
@@ -197,8 +191,6 @@ async function loadHost(): Promise<void> {
     model.render();
     savedLanguage = undefined;
     syncLanguageControl();
-    connectionSummary.textContent = "本地连接不可用";
-    usageRow.hidden = true;
     setError("host", chineseError(response.error));
     return;
   }
@@ -213,34 +205,10 @@ async function loadHost(): Promise<void> {
   language.value = savedLanguage;
   syncLanguageControl();
   if (currentPageState) renderPage(currentPageState);
-  if (settings.provider === "custom") {
-    connectionSummary.textContent = `${direct ? "本机直连" : "自定义 API"} · ${settings.customModel || "未选择模型"}`;
-  } else {
-    const account = auth.profile?.label ?? "未登录";
-    connectionSummary.textContent = `ChatGPT · ${account} · ${settings.chatgptModel || "未选择模型"}`;
-  }
-  usageRow.hidden = !(
-    settings.provider === "chatgpt" && auth.state === "signed_in" && auth.planEnabled
-  );
   const configured = settings.provider === "custom"
     ? Boolean(settings.customBaseUrl && settings.customModel)
     : Boolean(settings.chatgptModel && auth.state === "signed_in" && auth.planEnabled);
-  if (configured) void prepareConnection(revision);
-}
-
-async function prepareConnection(revision: number): Promise<void> {
-  connectionPreparation.hidden = false;
-  connectionPreparation.textContent = "正在准备连接…";
-  const response = await send<ConnectionPreparation>({
-    type: "host.request", command: { type: "connection.prepare" },
-  });
-  if (revision !== hostRevision) return;
-  connectionPreparation.textContent = response.ok && response.result.ready
-    ? "连接已就绪"
-    : "点击翻译时连接";
-  if (response.ok && response.result.ready) {
-    preparationExpiry = setTimeout(() => { connectionPreparation.textContent = "翻译时自动重连"; }, 55_000);
-  }
+  if (configured) void send({ type: "host.request", command: { type: "connection.prepare" } });
 }
 
 startButton.addEventListener("click", () => {
@@ -269,4 +237,4 @@ const poll = window.setInterval(() => {
   if (video.toggle.checked) void video.status();
 }, 750);
 window.addEventListener("focus", () => { void Promise.all([loadHost(), sites.load(), video.status()]); });
-window.addEventListener("pagehide", () => { feed.close(); window.clearInterval(poll); clearTimeout(preparationExpiry); });
+window.addEventListener("pagehide", () => { feed.close(); window.clearInterval(poll); });

@@ -1,5 +1,4 @@
 import { summarizePerformance, type PerformanceTrace, type Metric } from "../shared/performance-report.js";
-import { renderShortcuts } from "./shortcuts.js";
 import { required, send, announce } from "./ui.js";
 import { pageError } from "../shared/page-feedback.js";
 
@@ -48,7 +47,6 @@ export function diagnosticsPanel(notify: (message:string) => void) {
   }
   more.ontoggle = () => {
     refresh();
-    if (more.open) void renderShortcuts();
     if (more.open) requestAnimationFrame(() => more.scrollIntoView({ block: "nearest" }));
   };
 

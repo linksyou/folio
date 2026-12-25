@@ -1,3 +1,6 @@
+/** Shared by the bilingual reader, the settings preview and injected web text. */
+export const readingInk = { label: "青黛", light: "#30566b", dark: "#b1cfde" } as const;
+
 /** Shared by extension pages and the inner controls in a shadow root. */
 export function readingTheme(selector: string) {
   return `/* 朱批 · ink, paper and vermilion. */
@@ -6,6 +9,12 @@ ${selector} {
   --paper: #fcf9f1;
   --canvas: #f8f5ed;
   --raised: #fffdf7;
+  --reading-ink: ${readingInk.light};
+  --rail-paper: #e6ece9;
+  --rail-ink: #435555;
+  --rail-line: #d4ded9;
+  --settings-paper: #fbfaf6;
+  --settings-rule: #e4e1d8;
   --ink: #26221e;
   --muted: #5f574f;
   --rule: #dfd8ca;
@@ -33,6 +42,12 @@ ${selector} {
     --paper: #24211d;
     --canvas: #1e1b18;
     --raised: #302c28;
+    --reading-ink: ${readingInk.dark};
+    --rail-paper: #1a2527;
+    --rail-ink: #b8c9c9;
+    --rail-line: #344042;
+    --settings-paper: #232220;
+    --settings-rule: #423f39;
     --ink: #eee9df;
     --muted: #c6bdb0;
     --rule: #403b33;

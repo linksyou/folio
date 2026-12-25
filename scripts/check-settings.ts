@@ -3,6 +3,7 @@ import type { Page, Worker } from "playwright";
 import { readFile } from "node:fs/promises";
 import { eventually, fits, pass, snap } from "./reading-checks.js";
 import { PROTOCOL_VERSION } from "../src/shared/protocol.js";
+import type { TranslationStyle } from "../src/extension/translation-style.js";
 
 export async function checkSettings(settings: Page, worker: Worker, calls: () => Promise<string[]>) {
   assert(await settings.locator("#save").isHidden());
@@ -150,6 +151,21 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
   await fits(settings, 320, 700, "light", "style-narrow");
   await fits(settings, 390, 844, "dark", "style-mobile");
   await fits(settings, 1440, 900, "light", "style-wide");
+  const blue = settings.locator('#swatches [data-color="blue"]');
+  await blue.click();
+  await eventually(async () => worker.evaluate(async () => {
+    const style = (await chrome.storage.local.get("translationAppearance")).translationAppearance as TranslationStyle;
+    return style?.ink === "blue";
+  }), "selected ink persists");
+  await settings.reload();
+  await settings.locator("a[href='#appearance-settings']").click();
+  await settings.locator('#swatches [data-color="blue"][aria-pressed=true]').waitFor();
+  await settings.getByRole("button", {name:"青黛（默认）"}).click();
+  await eventually(async () => worker.evaluate(async () => {
+    const style = (await chrome.storage.local.get("translationAppearance")).translationAppearance as TranslationStyle;
+    return !style.ink && !style.textColor && style.family === "song" && style.leading === 1.7
+      && style.fontScale === 1.1 && style.preset === "background";
+  }), "returning to the default ink preserves all other reading choices");
   await settings.locator("#translation-style-reset").click();
   await settings.locator("[data-preset=border]").click();
   await settings.locator(".keyboard-shortcuts summary").click();
@@ -176,8 +192,21 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
   assert.equal((await calls()).length,0);
   pass("appearance · readable presets, palette, size, caption sliders and reset without translation");
   await settings.locator("a[href='#cache-settings']").click();
-  await settings.getByText("暂无缓存", { exact: true }).waitFor();
+  await settings.locator("#cache-enabled:enabled").waitFor();
+  assert.equal(await settings.locator("#cache-summary").textContent(), "");
+  assert(await settings.locator("#cache-origin").isHidden());
+  assert(await settings.locator("#cache-clear-site").isHidden());
   assert(await settings.locator("#cache-clear-all").isHidden());
+  assert.equal(await settings.locator("#cache-settings details").count(), 0);
+  assert(await settings.locator(".sites-sheet").isHidden());
+  const enabled = settings.locator("#cache-enabled");
+  await enabled.uncheck();
+  await settings.locator("#cache-enabled:enabled:not(:checked)").waitFor();
+  await settings.reload();
+  await settings.locator("a[href='#cache-settings']").click();
+  await settings.locator("#cache-enabled:enabled:not(:checked)").waitFor();
+  await enabled.check();
+  await settings.locator("#cache-enabled:enabled:checked").waitFor();
   await settings.screenshot({ path: snap("cache") });
   pass("settings · retained focus, local term check, discard, keyboard save and preview");
   await settings.locator(".settings-nav a[href='#connection-settings']").click();

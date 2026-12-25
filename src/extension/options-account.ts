@@ -17,12 +17,12 @@ interface Actions {
 export function initializeAccount(actions: Actions) {
   const {lock, cancelLoginButton, status, accept, showError, showNotice, handleHostFailure} = actions;
   const profileSelect = required<HTMLSelectElement>("profile");
+  const chatgpt = required("chatgpt-section");
   const authSummary = required<HTMLElement>("auth-summary");
   const loginButton = required<HTMLButtonElement>("login");
   const loginNewButton = required<HTMLButtonElement>("login-new");
   const logoutButton = required<HTMLButtonElement>("logout");
   const usageLink = required<HTMLAnchorElement>("usage-link");
-  const planBadge = required<HTMLSpanElement>("plan-badge");
   const planWelcome = required<HTMLDialogElement>("plan-welcome");
   let loginAttempt = 0;
   let planWelcomeChecking = false;
@@ -136,13 +136,14 @@ export function initializeAccount(actions: Actions) {
     const auth = status.auth;
     const signedIn = auth.state === "signed_in";
     const canUsePlan = signedIn && auth.planEnabled;
-    authSummary.textContent = signedIn
-      ? `${auth.profile?.label ?? "已登录"}${auth.planEnabled ? " · 计划可用" : " · 计划暂不可用"}`
-      : "尚未登录 ChatGPT";
+    chatgpt.toggleAttribute("data-unavailable", !canUsePlan);
+    const label = auth.profiles.length > 1 ? "" : auth.profile?.label ?? "已登录";
+    authSummary.textContent = signedIn ? [label, !canUsePlan && "计划暂不可用"].filter(Boolean).join(" · ") : "";
     usageLink.hidden = !canUsePlan;
-    planBadge.hidden = !canUsePlan;
     loginButton.hidden = signedIn;
-    loginNewButton.textContent = signedIn ? "登录其他账号" : "使用其他账号登录";
+    logoutButton.hidden = !signedIn;
+    profileSelect.hidden = !signedIn || auth.profiles.length < 2;
+    loginNewButton.textContent = signedIn ? "登录其他账号" : "换个账号登录";
     setOptions(profileSelect, auth.profiles.map((profile) => ({ id: profile.id, label: profile.email ? `${profile.label} · ${profile.email}` : profile.label })), auth.profile?.id, signedIn ? "当前账号" : "尚未登录");
     void maybeShowPlanWelcome(status);
   }
@@ -156,7 +157,6 @@ export function initializeAccount(actions: Actions) {
     cancelLoginButton.hidden = true;
     authSummary.textContent = "本地辅助程序未连接";
     usageLink.hidden = true;
-    planBadge.hidden = true;
     if (planWelcome.open) planWelcome.close();
     profileSelect.replaceChildren(new Option("等待本地程序",""));
   }

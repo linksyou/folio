@@ -11,11 +11,11 @@
   <main class="panel">
     <header class="popup-header">
       <h1 class="brand-title"><span class="folio-mark" aria-hidden="true"></span><span class="sr-only">Folio</span></h1>
-      <button id="model-trigger" class="quiet" aria-haspopup="dialog" title="切换模型">
-        <span id="model-name">模型</span>
+      <button id="model-trigger" class="quiet" aria-haspopup="dialog">
+        <span id="connection-summary"><span id="model-provider" class="sr-only"></span><span id="model-name">模型</span></span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
-      <button id="open-options" class="icon-button" title="设置" aria-label="打开 Folio 设置">
+      <button id="open-options" class="icon-button" aria-label="打开 Folio 设置">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h9m5 0h4M3 17h4m5 0h9"/><circle cx="14.5" cy="7" r="2.4"/><circle cx="9.5" cy="17" r="2.4"/></svg>
       </button>
     </header>
@@ -54,7 +54,7 @@
         <label><input id="translation-only" type="radio" name="display" value="translation-only" disabled><span>仅译文</span></label>
       </div>
       <label class="preset-control">
-        <span class="sample-type" aria-hidden="true" id="sample-type">Aa</span>
+        <span class="sample-type ink-sample" aria-hidden="true" id="sample-type">Aa</span>
         <select id="style-choice" aria-label="译文样式">
           <option value="border">旁线</option><option value="plain">纯文字</option>
           <option value="background">底纹</option><option value="underline">下划线</option>
@@ -63,7 +63,7 @@
       </label>
     </section>
     <section class="popup-tools" aria-label="翻译工具">
-      <label class="tile" title="选中文字后点击「译」，或在段落、输入框按 Alt+T">
+      <label class="tile">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 3 16 8-7 2-2 7L4 3Zm9 10 7 7"/></svg>
         <span>划词</span>
         <input id="quick" class="switch" type="checkbox" role="switch" aria-label="划词与悬停翻译" disabled>
@@ -73,7 +73,7 @@
         <span>字幕</span>
         <input id="captions" class="switch" type="checkbox" role="switch" aria-label="视频字幕" aria-describedby="video-info">
       </label>
-      <button id="open-reader" class="tile" title="翻译文件" aria-label="翻译文件">
+      <button id="open-reader" class="tile" aria-label="翻译文件">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H5v20h14V7zm0 0v6h5M9 12h6m-6 4h4"/></svg>
         <span>文件</span>
         <svg class="go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M7 5h12v12"/></svg>
@@ -87,30 +87,26 @@
     </div>
     <footer class="popup-footer">
       <details id="more">
-        <summary title="网站和翻译详情">
+        <summary>
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg>
           <span id="site-summary">当前网站</span>
           <svg class="details-caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </summary>
         <div class="more-content">
-          <form id="scope-form">
+          <form id="scope-form" novalidate>
             <label for="scope">正文范围</label>
-            <input id="scope" type="text" maxlength="320" spellcheck="false" placeholder="自动识别或填 CSS 选择器">
+            <input id="scope" type="text" maxlength="320" spellcheck="false" placeholder="CSS 选择器" aria-describedby="scope-error">
             <button type="submit">保存</button>
+            <p id="scope-error" class="problem" role="alert" hidden></p>
           </form>
-          <p id="site-help" class="muted"></p>
           <div class="new-version" hidden>
             <button id="stop" hidden>停止续译</button>
             <button id="retranslate">重新翻译</button>
             <button id="polish" title="重新翻译全文，核对语意和语气。会使用模型额度" hidden>全文精译</button>
           </div>
-          <p id="connection-summary" class="muted"></p>
-          <p id="connection-preparation" class="sr-only" hidden></p>
-          <p id="usage-row" hidden><a href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">管理用量</a></p>
           <p id="video-timing" class="timings" hidden></p>
           <p id="metrics" class="timings" hidden></p>
           <button id="export-diagnostics" class="text-button">导出性能记录</button>
-          <p class="muted shortcut-hint"><span data-shortcut="translate-page"></span> 翻译　<span data-shortcut="restore-page"></span> 恢复</p>
         </div>
       </details>
       <label class="rule-choice">
@@ -122,12 +118,16 @@
     </footer>
   </main>
   <dialog id="model-dialog" aria-labelledby="model-title">
-    <form id="model-form">
-      <header><strong id="model-title">选择模型</strong><button id="model-close" type="button" class="icon-button" aria-label="关闭">×</button></header>
+    <form id="model-form" novalidate>
+      <header><strong id="model-title">选择模型</strong><button id="model-close" type="button" class="icon-button" aria-label="关闭"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button></header>
       <input id="model-input" maxlength="200" placeholder="模型 ID" autocomplete="off" spellcheck="false" aria-label="自定义模型">
       <select id="model-select" aria-label="已登录账号的模型" hidden></select>
       <p id="model-error" role="alert" class="problem" hidden></p>
-      <footer><button type="button" id="model-settings" class="text-button">管理连接</button><button id="model-save" class="primary">切换</button></footer>
+      <footer>
+        <button type="button" id="model-settings" class="text-button">管理连接</button>
+        <a id="usage-row" hidden href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer">管理用量</a>
+        <button id="model-save" class="primary">切换</button>
+      </footer>
     </form>
   </dialog>
   <script type="module" src="./popup.js"></script>

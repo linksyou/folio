@@ -15,12 +15,6 @@ export function initializeSiteList() {
     if (request !== sequence) return;
     if (!reply.ok) return report("无法读取网站规则");
     root.replaceChildren();
-    if (!reply.result.length) {
-      const empty = document.createElement("span");
-      empty.className = "muted";
-      empty.textContent = "暂无规则";
-      root.append(empty);
-    }
     for (const site of reply.result) {
       const row = document.createElement("div");
       row.className = "site-row";

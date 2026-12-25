@@ -1,6 +1,6 @@
 {
   "name": "folio",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "A local-first translator for web pages, documents and video subtitles with ChatGPT sign-in and custom APIs.",
   "type": "module",

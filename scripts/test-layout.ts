@@ -8,6 +8,7 @@ import { checkBookLayout } from "./check-book-layout.js";
 import type { checkGeometry } from "./check-geometry.js";
 import { checkReaderEquations } from "./check-reader-equations.js";
 import { checkReaderSearch } from "./check-reader-search.js";
+import { checkReadingInk } from "./check-reading-ink.js";
 import { verifyContrastProbe } from "./sample-contrast.js";
 import { checkAccessibility } from "./check-accessibility.js";
 import { checkCaptionPaint } from "./check-caption-paint.js";
@@ -92,10 +93,12 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
             "host.request": message.command?.type === "status" ? status : { ready: true },
             "page.action": { status: "idle", total: 0, completed: 0, failed: 0, message: "" },
             "reader.status": { target: "zh-CN" }, "video.action": { state: "off" },
-            "site.list": [],
+            "site.list": location.search === "?saved" ? [{origin:"https://example.org", enabled:true, quick:true}] : [],
             "local.status": { active: false, port: 11434, model: "", access: false },
             "site.status": { supported: false, enabled: false, permission: false },
-            "cache.status": { enabled: true, entries: 0, bytes: 0, origins: [] },
+            "cache.status": location.search === "?saved"
+              ? { enabled: true, entries: 3172, bytes: 512000, origins: ["https://long-publication-name.example.org", "https://example.org"] }
+              : { enabled: true, entries: 0, bytes: 0, origins: [] },
           };
           return { ok: true, result: responses[message.type] ?? {} };
         } },
@@ -119,6 +122,7 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
       for (const issue of [...size.issues, ...errors.splice(0)]) issues.push(`${engine}/${key} ${issue}`);
     };
     if (shelfOnly) return await checkBookLayout(page, capture);
+    if (width === widths[0]) await checkReadingInk(page, colorScheme);
     await page.goto("https://folio.test/popup.html");
     await page.waitForFunction(() => document.querySelector<HTMLButtonElement>("#start")?.disabled);
     assert(await page.locator("#open-reader").isEnabled());
@@ -146,6 +150,13 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
     await page.goto("https://folio.test/options.html");
     await page.locator("#custom-section").waitFor();
     await capture("settings");
+    await page.locator('input[name=provider][value=chatgpt]').tap();
+    assert(await page.locator("#login").isVisible());
+    assert(await page.locator("#chatgpt-model").isHidden());
+    assert(await page.locator("#test").isHidden());
+    await capture("signed-out");
+    await page.locator('input[name=provider][value=custom]').tap();
+    assert(await page.locator("#test").isVisible());
     await page.locator("#connection-switch").tap();
     await page.locator("#local-dialog").waitFor();
     await page.locator("#local-model").fill("local-model-with-very-long-name-".repeat(4));
@@ -155,6 +166,10 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
       await page.locator('a[href="#'+key+'-settings"]').tap();
       await page.locator("#"+key+"-settings").waitFor();
       await capture(key);
+      if (key === "cache") {
+        assert(await page.locator("#cache-clear-all").isHidden());
+        assert(await page.locator(".sites-sheet").isHidden());
+      }
       if (key === "appearance") {
         await page.locator(".custom-colors summary").tap();
         await capture("colors");
@@ -166,6 +181,12 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
     await page.locator("#term-raw-toggle").tap();
     await page.locator("#glossary").fill("cache miss = 缓存未命中");
     await capture("terms");
+    await page.goto("https://folio.test/options.html?saved");
+    await page.locator('a[href="#cache-settings"]').tap();
+    await page.locator("#cache-clear-site:enabled").waitFor();
+    assert(await page.locator("#cache-clear-all").isVisible());
+    assert.equal(await page.locator("#site-list .site-row").count(), 1);
+    await capture("cache-saved");
     await page.goto("https://folio.test/options.html?offline");
     await page.locator("#host-help").waitFor();
     await capture("missing");

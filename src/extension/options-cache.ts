@@ -12,14 +12,13 @@ export function initializeTranslationCache(): void {
   const clearSite = required<HTMLButtonElement>("cache-clear-site");
   const clearAll = required<HTMLButtonElement>("cache-clear-all");
   let busy = false;
-  let empty = false;
+  let empty = true;
   const controls = () => {
     enabled.disabled = busy;
     origins.disabled = busy || !origins.options.length;
     clearSite.disabled = busy || !origins.value;
     origins.parentElement!.hidden = !origins.options.length;
-    clearSite.hidden = !origins.options.length;
-    clearSite.parentElement!.hidden = empty;
+    clearAll.hidden = empty;
     clearAll.disabled = busy || empty;
   };
   const request = async (message: ExtensionRequest, success = "") => {
@@ -47,8 +46,7 @@ export function initializeTranslationCache(): void {
       }));
       if (value.origins.includes(selected)) origins.value = selected;
       summary.textContent = value.entries
-        ? `${value.entries} 条译文 · ${(value.bytes / 1024).toFixed(1)} KiB · ${value.origins.length} 个网站`
-        : "暂无缓存";
+        ? `${value.origins.length} 个网站 · ${value.entries} 条译文` : "";
       status.textContent = success;
     } catch (error) {
       if (message.type === "cache.set") enabled.checked = !message.enabled;
@@ -81,7 +79,10 @@ export function initializeTranslationCache(): void {
     try {
       await forgetBook();
       await update();
-    } catch { status.textContent = "无法移除续读文件，请重试。"; }
+    } catch {
+      status.textContent = "无法移除续读文件，请重试。";
+      status.classList.add("danger-text");
+    }
     finally { remove.disabled = false; }
   };
   window.addEventListener("focus", update);

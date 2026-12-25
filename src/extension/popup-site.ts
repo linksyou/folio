@@ -12,14 +12,13 @@ export function siteControls(changed: (site: SiteStatus) => void, notify: (messa
   const scope = required<HTMLInputElement>("scope");
   const form = required<HTMLFormElement>("scope-form");
   const summary = required("site-summary");
-  const help = required("site-help");
+  const error = required("scope-error");
   let state: SiteStatus | undefined;
   let pending = false, sequence = 0;
   const render = (value: SiteStatus) => {
     state = value;
     summary.textContent = value.origin ? new URL(value.origin).host : "当前页面";
     summary.title = value.origin || "";
-    help.textContent = value.quick ? "选文点「译」　悬停或输入框按 " + (/Mac/.test(navigator.platform) ? "⌥ T" : "Alt + T") : "";
     mode.value = value.blocked ? "never" : value.enabled ? "auto" : "manual";
     mode.disabled = pending || !value.supported;
     quick.checked = !!value.quick;
@@ -66,7 +65,11 @@ export function siteControls(changed: (site: SiteStatus) => void, notify: (messa
   }
   mode.onchange = () => void update({mode:mode.value as Edit["mode"]});
   quick.onchange = () => void update({quick:quick.checked});
-  scope.oninput = () => scope.setCustomValidity("");
+  scope.oninput = () => {
+    scope.setCustomValidity("");
+    scope.removeAttribute("aria-invalid");
+    error.hidden = true;
+  };
   form.onsubmit = event => {
     event.preventDefault();
     const value = scope.value.trim();
@@ -74,7 +77,13 @@ export function siteControls(changed: (site: SiteStatus) => void, notify: (messa
       if (!validSelector(value)) throw Error();
       if (value) document.createDocumentFragment().querySelector(value);
       void update({ selector: value });
-    } catch { scope.setCustomValidity("请输入有效的 CSS 选择器"); scope.reportValidity(); }
+    } catch {
+      scope.setAttribute("aria-invalid", "true");
+      error.textContent = "CSS 选择器无效";
+      scope.setCustomValidity(error.textContent);
+      error.hidden = false;
+      scope.focus();
+    }
   };
   return {load};
 }

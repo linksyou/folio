@@ -1,4 +1,5 @@
 import { required } from "./ui.js";
+import { readingInk } from "./theme.js";
 import {
   DEFAULT_TRANSLATION_COLORS,
   DEFAULT_TRANSLATION_STYLE,
@@ -6,6 +7,7 @@ import {
   STYLE_PRESETS,
   STYLE_STORAGE_KEY,
   normalizeTranslationStyle,
+  sampleInk,
   translationStyleCss,
   type TranslationStyle,
 } from "./translation-style.js";
@@ -48,6 +50,7 @@ export function initializeTranslationStyle(): void {
 
   function render(style: TranslationStyle): void {
     currentStyle = style;
+    sampleInk(patterns, style);
     for (const b of patternButtons) b.setAttribute("aria-pressed",String(b.dataset.preset === style.preset));
     for (const b of swatchButtons) b.setAttribute("aria-pressed",String(!style.textColor && b.dataset.color === (style.ink ?? "")));
     for (const b of families) b.setAttribute("aria-pressed",String(b.dataset.family === (style.family ?? "")));
@@ -61,7 +64,7 @@ export function initializeTranslationStyle(): void {
       const custom = style[control.key] ?? tone?.[darkScheme?.matches ? "dark" : "light"];
       const isDefault = custom === DEFAULT_TRANSLATION_STYLE[control.key];
       const fallback = control.key === "backgroundColor" && style.preset !== "background" ? "透明"
-        : control.key === "textColor" && ["plain","border"].includes(style.preset) && !style.backgroundColor ? "跟随网页" : "跟随主题";
+        : control.key === "textColor" ? readingInk.label : "默认";
       control.input.value = custom ?? defaults[control.key];
       control.value.textContent = custom?.toUpperCase() ?? fallback;
       control.reset.hidden = isDefault;
@@ -105,7 +108,7 @@ export function initializeTranslationStyle(): void {
     b.type = "button";
     b.dataset.preset = id;
     const pattern = document.createElement("span");
-    pattern.className = "pattern";
+    pattern.className = "pattern ink-sample";
     pattern.textContent = "Aa";
     pattern.setAttribute("aria-hidden","true");
     b.append(pattern, label);
@@ -113,7 +116,7 @@ export function initializeTranslationStyle(): void {
     patterns.append(b);
     return b;
   });
-  const palette = [["", {label:"默认",light:DEFAULT_TRANSLATION_COLORS.light.textColor,dark:DEFAULT_TRANSLATION_COLORS.dark.textColor}] as const,...Object.entries(INKS)];
+  const palette = [["", {...readingInk, label: `${readingInk.label}（默认）`}] as const,...Object.entries(INKS)];
   const swatchButtons = palette.map(([value,{label,light,dark}])=>{
     const b = document.createElement("button");
     b.type = "button";
