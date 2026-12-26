@@ -131,7 +131,7 @@ try {
   const previous = process.env.FOLIO_UPGRADE_PREVIOUS;
   if (previous) {
     const { version } = JSON.parse(await readFile(resolve(previous, "extension/manifest.json"), "utf8"));
-    assert.match(version, /^0\.(?:3\.\d+|4\.0)$/);
+    assert.match(version, /^0\.(?:3\.\d+|4\.[01])$/);
     assert.notEqual(version, currentVersion);
     await check(previous, version, settings, 3);
     await check(current, currentVersion, settings, 3);
