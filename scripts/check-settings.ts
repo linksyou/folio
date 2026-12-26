@@ -49,6 +49,44 @@ async function checkReadingLayout(settings: Page) {
   pass("settings · selected navigation survives hover and a resized preview keeps controls steady");
 }
 
+async function checkModelLayout(settings: Page) {
+  const model = settings.locator("#custom-model");
+  const before = await model.inputValue();
+  await model.focus();
+  await model.evaluate((input: HTMLInputElement) => input.setSelectionRange(2, 2));
+  await settings.keyboard.insertText("v");
+  for (const width of [1440, 861, 390, 320]) {
+    await settings.setViewportSize({ width, height: 651 });
+    const { fields, actions, overflow } = await settings.evaluate(() => {
+      const rows = ["custom-base-url", "api-key", "custom-model", "custom-reasoning", "target-language", "parallelism"];
+      const bounds = [...rows, "test", "discard", "save"].map(id => {
+        const { top, bottom, left, right, width } = document.getElementById(id)!.getBoundingClientRect();
+        return { top, bottom, left, right, width };
+      });
+      return {
+        fields: bounds.slice(0, rows.length), actions: bounds.slice(rows.length),
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    assert(!overflow);
+    for (const [i, field] of fields.entries()) {
+      assert(field.width > 0);
+      if (i > 0) assert(field.top >= fields[i-1].bottom, "follow the model fields top to bottom");
+      if (width > 620 || i >= 2) assert(Math.abs(field.left - fields[2].left) <= 1);
+    }
+    for (const [i, action] of actions.entries()) {
+      assert(action.top >= fields.at(-1)!.bottom, "actions never obscure the last field");
+      assert(Math.abs(action.top - actions[0].top) <= 1);
+      if (i > 0) assert(action.left >= actions[i-1].right);
+    }
+  }
+  assert.equal(await model.inputValue(), before.slice(0, 2) + "v" + before.slice(2));
+  assert(await model.evaluate((input: HTMLInputElement) => input === document.activeElement && input.selectionStart === 3));
+  await settings.locator("#discard").click();
+  assert.equal(await model.inputValue(), before);
+  pass("model · aligned fields and actions, mid-word caret across resizing, undo without testing");
+}
+
 export async function checkSettings(settings: Page, worker: Worker, calls: () => Promise<string[]>) {
   assert(await settings.locator("#save").isHidden());
   assert.equal(await settings.locator("#test").textContent(), "测试连接");
@@ -60,6 +98,7 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
   await modelInput.fill(originalModel);
   assert(await settings.locator("#save").isHidden());
   assert.equal(await settings.locator("#test").textContent(), "测试连接");
+  await checkModelLayout(settings);
   await modelInput.blur();
   await settings.setViewportSize({ width: 320, height: 640 });
   await worker.evaluate(() => { nativeFixture.holdTest = true; });

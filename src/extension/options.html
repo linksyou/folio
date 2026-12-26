@@ -77,94 +77,96 @@
         <p id="notice" class="notice" role="status" hidden></p>
         <fieldset id="host-controls" class="host-controls" disabled>
         <div id="connection-settings" class="connection-grid">
-          <div class="settings-card model-sheet">
-          <section class="connection-card" aria-labelledby="provider-title">
-            <h2 class="sr-only" id="provider-title">翻译服务</h2>
-            <fieldset class="provider-tabs">
-              <legend class="sr-only">模型连接</legend>
-              <label>
-                <input type="radio" name="provider" value="chatgpt" checked />
-                <strong>ChatGPT</strong>
-              </label>
-              <label>
-                <input type="radio" name="provider" value="custom" />
-                <strong>自定义 API</strong>
-              </label>
-            </fieldset>
-          </section>
+          <div class="model-sheet">
+            <section class="connection-card" aria-labelledby="provider-title">
+              <h2 class="sr-only" id="provider-title">翻译服务</h2>
+              <fieldset class="provider-tabs">
+                <legend class="sr-only">模型连接</legend>
+                <label>
+                  <input type="radio" name="provider" value="chatgpt" checked />
+                  <strong>ChatGPT</strong>
+                </label>
+                <label>
+                  <input type="radio" name="provider" value="custom" />
+                  <strong>自定义 API</strong>
+                </label>
+              </fieldset>
+            </section>
 
-          <section id="chatgpt-section" class="provider-form" aria-labelledby="chatgpt-title">
-            <div class="section-heading sr-only">
-              <div>
-                <h2 id="chatgpt-title">ChatGPT 账号</h2>
-              </div>
-            </div>
-            <div class="account-card">
-              <div class="account-copy">
-                <span class="account-dot" aria-hidden="true"></span>
+            <section id="chatgpt-section" class="provider-form" aria-labelledby="chatgpt-title">
+              <div class="section-heading sr-only">
                 <div>
-                  <strong id="auth-summary">正在读取账号…</strong>
+                  <h2 id="chatgpt-title">ChatGPT 账号</h2>
                 </div>
               </div>
-              <select id="profile" aria-label="ChatGPT 账号" hidden>
-                <option value="">等待连接</option>
-              </select>
-            </div>
-            <div class="button-row account-actions">
-              <button id="login" class="primary" type="button">登录 ChatGPT</button>
-              <button id="login-new" type="button">登录其他账号</button>
-              <button id="cancel-login" type="button" hidden>取消登录</button>
-              <button id="logout" class="quiet" type="button" hidden>退出</button>
-              <a id="usage-link" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" hidden>管理用量</a>
-            </div>
-            <div class="model-grid">
-              <label class="field prominent-field">
-                <span>翻译模型</span>
-                <select id="chatgpt-model">
-                  <option value="">等待登录</option>
-                </select>
-              </label>
-              <label class="field prominent-field">
-                <span>思考强度</span>
-                <select id="chatgpt-reasoning">
-                  <option value="auto">自动 · 速度优先</option>
-                </select>
-              </label>
-            </div>
-            <div class="model-meta">
-              <p id="model-status" class="muted sr-only" role="status"></p>
-              <button id="refresh-models" class="text-button" type="button">刷新模型</button>
-            </div>
-          </section>
+              <div class="account-row">
+                <div class="account-card">
+                  <div class="account-copy">
+                    <span class="account-dot" aria-hidden="true"></span>
+                    <div>
+                      <strong id="auth-summary">正在读取账号…</strong>
+                    </div>
+                  </div>
+                  <select id="profile" aria-label="ChatGPT 账号" hidden>
+                    <option value="">等待连接</option>
+                  </select>
+                </div>
+                <div class="button-row account-actions">
+                  <button id="login" class="primary" type="button">登录 ChatGPT</button>
+                  <button id="login-new" type="button">登录其他账号</button>
+                  <button id="cancel-login" type="button" hidden>取消登录</button>
+                  <button id="logout" class="quiet" type="button" hidden>退出</button>
+                  <a id="usage-link" href="https://chatgpt.com/settings/usage" target="_blank" rel="noreferrer" hidden>管理用量</a>
+                </div>
+              </div>
+              <div class="model-grid">
+                <div class="field">
+                  <label for="chatgpt-model">模型</label>
+                  <div class="field-control">
+                    <select id="chatgpt-model">
+                      <option value="">等待登录</option>
+                    </select>
+                    <button id="refresh-models" class="text-button" type="button">刷新模型</button>
+                  </div>
+                  <p id="model-status" class="muted sr-only" role="status"></p>
+                </div>
+                <label class="field">
+                  <span>思考强度</span>
+                  <select id="chatgpt-reasoning">
+                    <option value="auto">自动 · 速度优先</option>
+                  </select>
+                </label>
+              </div>
+            </section>
 
-          <section id="custom-section" class="provider-form" aria-labelledby="custom-title" hidden>
-            <h2 id="custom-title" class="sr-only">API 与模型</h2>
-            <label class="field">
-              <span>API 地址</span>
-              <input id="custom-base-url" type="url" aria-describedby="custom-endpoint" autocomplete="url" placeholder="https://example.com/v1" />
-            </label>
-            <p class="endpoint-preview muted sr-only">请求地址 <code id="custom-endpoint">请先填写基础地址</code></p>
-            <label class="field" id="key-field">
-              <span>API Key</span>
-              <input id="api-key" type="password" autocomplete="off" placeholder="输入新 Key" />
-            </label>
-            <div class="key-row">
-              <span id="key-summary" class="sr-only" role="status"></span>
-              <button id="clear-key" class="text-button danger-text" type="button">清除密钥</button>
-            </div>
-            <div class="model-grid">
-              <label class="field prominent-field">
-                <span>模型 ID</span>
-                <input id="custom-model" type="text" autocomplete="off" placeholder="模型名称" />
+            <section id="custom-section" class="provider-form" aria-labelledby="custom-title" hidden>
+              <h2 id="custom-title" class="sr-only">API 与模型</h2>
+              <label class="field">
+                <span>API 地址</span>
+                <input id="custom-base-url" type="url" aria-describedby="custom-endpoint" autocomplete="url" placeholder="https://example.com/v1" />
               </label>
-              <label class="field prominent-field">
-                <span>思考强度</span>
-                <select id="custom-reasoning" aria-label="思考强度"><option value="auto">自动</option></select>
-              </label>
-            </div>
-          </section>
-        </div>
-          <div class="settings-card tuning">
+              <p class="endpoint-preview muted sr-only">请求地址 <code id="custom-endpoint">请先填写基础地址</code></p>
+              <div class="field" id="key-field">
+                <label for="api-key">API Key</label>
+                <div class="field-control">
+                  <input id="api-key" type="password" autocomplete="off" placeholder="输入新 Key" />
+                  <button id="clear-key" class="text-button danger-text" type="button" hidden>清除密钥</button>
+                </div>
+                <span id="key-summary" class="sr-only" role="status"></span>
+              </div>
+              <div class="model-grid">
+                <label class="field">
+                  <span>模型 ID</span>
+                  <input id="custom-model" type="text" autocomplete="off" placeholder="模型名称" />
+                </label>
+                <label class="field">
+                  <span>思考强度</span>
+                  <select id="custom-reasoning" aria-label="思考强度"><option value="auto">自动</option></select>
+                </label>
+              </div>
+            </section>
+          </div>
+          <div class="model-grid tuning">
             <label class="field"><span>翻译为</span><select id="target-language" aria-label="翻译为"></select></label>
             <label id="throughput" class="field" hidden>
               <span>并行请求</span>
@@ -172,13 +174,6 @@
                 <option value="0">自动</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
               </select>
             </label>
-            <div class="connection-test">
-              <button aria-describedby="test-hint" id="test" type="button" aria-live="polite">测试连接</button>
-              <div class="test-details">
-                <span id="test-result" role="status" hidden></span>
-                <span class="muted" id="test-hint">会使用模型额度</span>
-              </div>
-            </div>
           </div>
         </div>
         <section id="reading-settings" class="settings-card terms-sheet" aria-label="术语表" hidden>
@@ -207,10 +202,19 @@
             <output id="term-matches" for="term-sample glossary"></output>
           </details>
         </section>
-        <div id="draft-actions" class="footer-actions" hidden>
-          <strong id="draft-state" role="status"></strong>
-          <button id="discard" class="quiet" type="button" hidden>撤销修改</button>
-          <button id="save" class="primary" type="button">保存</button>
+        <div class="host-actions">
+          <div class="connection-test">
+            <button aria-describedby="test-hint" id="test" type="button" aria-live="polite">测试连接</button>
+            <div class="test-details">
+              <span id="test-result" role="status" hidden></span>
+              <span class="muted" id="test-hint">会使用模型额度</span>
+            </div>
+          </div>
+          <div id="draft-actions" class="footer-actions" hidden>
+            <strong id="draft-state" role="status"></strong>
+            <button id="discard" class="quiet" type="button" hidden>撤销修改</button>
+            <button id="save" class="primary" type="button">保存</button>
+          </div>
         </div>
       </fieldset>
 
