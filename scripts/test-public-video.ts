@@ -158,7 +158,7 @@ try {
     },begin);
     let next = begin;
     let checkpoint = 0;
-    let best = begin, progressed = start;
+    let best = begin, progressed = start, lastPlayingTime = begin;
     while (Date.now()-progressed<120_000 && Date.now()-start < testSeconds*8_000+150_000) {
       const playback = await v.evaluate(video=>({
         time:video.currentTime, playing:!video.paused, ready:video.readyState,
@@ -170,6 +170,7 @@ try {
         results.interruption=playback;
         break;
       }
+      lastPlayingTime = playback.time;
       if (playback.time >= next || Date.now()-checkpoint > 25_000) {
         const entry = { ...playback, status:await status(), requests:tap.calls.length, wall:Date.now()-start };
         samples.push(entry);
@@ -184,7 +185,11 @@ try {
       results.maxPlayed = best;
       await page.waitForTimeout(320);
     }
-    const end = await v.evaluate(el=>el.currentTime);
+    // A failed player can reset currentTime to zero. Keep the raw reset
+    // and the last confirmed playback position, never count this as a pass.
+    const clock = await v.evaluate(el=>el.currentTime);
+    const end = results.interruption ? lastPlayingTime : clock;
+    results.stopClock = clock;
     results.played=end-begin;
     results.end=end;
     results.playWall=Date.now()-start;
