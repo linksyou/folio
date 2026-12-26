@@ -8,7 +8,7 @@
 
 **已有本机模型**　设置里点「本机直连」，填端口和模型 ID。只支持免密的 `http://127.0.0.1:端口/v1/chat/completions`。浏览器会询问是否允许访问 127.0.0.1，访问权限按主机授予，Folio 将模型请求限制在指定端口。模型服务由你在本机启动。
 
-**使用 ChatGPT 或其他 API**　在解压后的 `Folio-0.4.1` 目录打开终端，macOS 或 Linux 使用 Node.js 22.12 及以上版本。
+**使用 ChatGPT 或其他 API**　在解压后的 `Folio-0.4.2` 目录打开终端，macOS 或 Linux 使用 Node.js 22.12 及以上版本。
 
 ```bash
 node --version

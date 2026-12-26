@@ -2,7 +2,9 @@
 
 网页、文件和视频字幕的双语阅读扩展。可用本机免密模型、OpenAI 兼容 API，或登录 ChatGPT。支持 Chrome 和 Edge。
 
-**[下载 Folio 0.4.1 · 素页阅读修订版](https://github.com/linksyou/folio/releases/download/v0.4.1/Folio-0.4.1.zip)**　[版本说明](https://github.com/linksyou/folio/releases/tag/v0.4.1) · [安装与更新](docs/TRY.md) · [隐私与格式](docs/READING.md)
+**[下载 Folio 0.4.2 · 设置修订版](https://github.com/linksyou/folio/releases/download/v0.4.2/Folio-0.4.2.zip)**　[版本说明](https://github.com/linksyou/folio/releases/tag/v0.4.2) · [安装与更新](docs/TRY.md) · [隐私与格式](docs/READING.md)
+
+在「设置 → 模型」里，从上往下选服务、模型和翻译语言。改动后点「保存」，需要实际调用模型检查连接时再点「保存并测试」。
 
 双语译文默认用靛色，深色时换成浅靛色。升级会保留你选过的网页字色。
 
@@ -10,7 +12,7 @@
 
 ## 安装
 
-下载上方的 `Folio-0.4.1.zip`，完整解压到准备长期保留的目录。在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，指向解压后的 `dist/extension`。
+下载上方的 `Folio-0.4.2.zip`，完整解压到准备长期保留的目录。在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，指向解压后的 `dist/extension`。
 
 已有旧版时，先保存校对稿，再[按原路径升级](docs/TRY.md#升级切回与卸载)。如果使用辅助程序，请一同更新。
 
@@ -78,7 +80,7 @@ npm run test:layout
 npm run test:installed
 # 可选。指向从 3db4bee 构建的 0.2.0 目录，在临时 Chrome 配置里验证升级和切回。
 FOLIO_UPGRADE_BASE=/path/to/folio-0.2.0/dist npm run test:upgrade
-# 加 FOLIO_UPGRADE_PREVIOUS=/path/to/folio-0.4.0/dist 可再验证从上一版升级。
+# 加 FOLIO_UPGRADE_PREVIOUS=/path/to/folio-0.4.1/dist 可再验证从上一版升级。
 npm run test:terms
 npm run test:native
 npm run test:loopback
