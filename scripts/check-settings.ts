@@ -5,6 +5,50 @@ import { eventually, fits, pass, snap } from "./reading-checks.js";
 import { PROTOCOL_VERSION } from "../src/shared/protocol.js";
 import type { TranslationStyle } from "../src/extension/translation-style.js";
 
+async function checkReadingLayout(settings: Page) {
+  await settings.setViewportSize({ width: 1652, height: 651 });
+  await settings.locator("[data-preset=plain]").click();
+  const current = settings.locator(".settings-nav [aria-current]");
+  const appearance = () => current.evaluate(el => {
+    const style = getComputedStyle(el);
+    return [style.backgroundColor, style.color, getComputedStyle(el.querySelector("svg")!).color];
+  });
+  const selected = await appearance();
+  await current.hover();
+  assert.deepEqual(await appearance(), selected, "hover must preserve the selected section");
+  const sample = settings.locator(".translation-preview-card");
+  const rail = (await settings.locator(".settings-top").boundingBox())!;
+  const form = (await settings.locator(".style-sheet").boundingBox())!;
+  assert(form.x - rail.width < rail.width, "keep the form near the navigation");
+  assert((await sample.boundingBox())!.width >= 400);
+  assert(await settings.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
+
+  await settings.setViewportSize({ width: 1280, height: 515 });
+  await settings.locator(".custom-colors summary").click();
+  await settings.mouse.move(1040, 250);
+  await settings.mouse.wheel(0, 640);
+  await settings.waitForFunction(() => scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 1);
+  const top = (await sample.boundingBox())!.y;
+  assert(top >= 0);
+  for (const [slider, key] of [["size", "End"], ["leading", "End"], ["size", "Home"]]) {
+    await settings.locator("#translation-" + slider).press(key);
+    assert.equal((await sample.boundingBox())!.y, top, "resizing the sample must not move it under the pointer");
+  }
+  await settings.setViewportSize({ width: 390, height: 844 });
+  const address = settings.url();
+  await settings.goto("about:blank");
+  await settings.goto(address);
+  await settings.locator("[data-preset=plain][aria-pressed=true]").waitFor();
+  assert((await settings.locator(".settings-nav").boundingBox())!.y >= 0, "a direct link should retain the navigation");
+  const size = settings.locator("#translation-size");
+  const start = await size.boundingBox();
+  await size.press("End");
+  assert.deepEqual(await size.boundingBox(), start, "a wrapping sample must not push the slider down");
+  await settings.setViewportSize({ width: 1280, height: 900 });
+  await settings.locator("#translation-style-reset").click();
+  pass("settings · selected navigation survives hover and a resized preview keeps controls steady");
+}
+
 export async function checkSettings(settings: Page, worker: Worker, calls: () => Promise<string[]>) {
   assert(await settings.locator("#save").isHidden());
   assert.equal(await settings.locator("#test").textContent(), "测试连接");
@@ -136,6 +180,7 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
   assert.equal((await calls()).length, 0);
   await settings.reload();
   await settings.locator("a[href='#appearance-settings']").click();
+  await checkReadingLayout(settings);
   await settings.locator("[data-preset=border]").click();
   await settings.screenshot({ path: snap("appearance") });
   await settings.locator("[data-mode=translation-only]").click();

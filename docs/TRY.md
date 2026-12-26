@@ -1,4 +1,4 @@
-# Folio 0.4.1 · 素页阅读修订版
+# Folio 0.4.2 · 设置修订版
 
 解压整个安装包，保留目录。在 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions` 打开开发者模式，点「加载已解压的扩展程序」，选择 `dist/extension`。
 

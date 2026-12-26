@@ -37,7 +37,7 @@
             <span>网站</span>
           </a>
         </nav>
-        <button id="connection-switch" type="button" class="text-button" aria-label="切换模型连接" title="切换模型连接" aria-haspopup="dialog">
+        <button id="connection-switch" type="button" class="text-button" aria-label="切换模型连接" aria-haspopup="dialog">
           <span id="host-state" class="connection-pill pending" role="status">正在连接</span><span class="switch-label">切换连接</span>
           <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
         </button>
@@ -227,7 +227,7 @@
           <div class="control-row">
             <span>译文字体</span>
             <div id="font-options" class="proof-choices" role="group" aria-label="网页译文字体">
-              <button data-family="" aria-pressed="true" title="跟随网站字体">随网页</button>
+              <button data-family="" aria-pressed="true">随网页</button>
               <button data-family="song" aria-pressed="false">宋体</button>
               <button data-family="sans" aria-pressed="false">黑体</button>
             </div>
@@ -270,19 +270,19 @@
             <p class="translation-preview-original" lang="en">The last light of day fell across the water. For a moment, there was no horizon.</p>
             <p id="translation-style-preview" lang="zh-CN">暮色落在水面上。有那么一刻，天地之间没有了界线。</p>
           </div>
-          <section id="floating-settings" class="floating" aria-label="网页工具">
-            <label class="setting-toggle">
-              <span>悬浮工具</span>
-              <input id="floating-enabled" class="switch" type="checkbox" role="switch" checked disabled>
-            </label>
-            <p id="floating-status" class="setting-status" role="status"></p>
-            <details class="keyboard-shortcuts"><summary>快捷键</summary>
-              <div><span>翻译网页</span><span data-shortcut="translate-page"></span></div>
-              <div><span>恢复原文</span><span data-shortcut="restore-page"></span></div>
-              <div><span>划词与悬停</span><kbd id="quick-key">Alt + T</kbd></div>
-            </details>
-          </section>
         </div>
+        <section id="floating-settings" class="floating" aria-label="网页工具">
+          <label class="setting-toggle">
+            <span>悬浮工具</span>
+            <input id="floating-enabled" class="switch" type="checkbox" role="switch" checked disabled>
+          </label>
+          <p id="floating-status" class="setting-status" role="status"></p>
+          <details class="keyboard-shortcuts"><summary>快捷键</summary>
+            <div><span>翻译网页</span><span data-shortcut="translate-page"></span></div>
+            <div><span>恢复原文</span><span data-shortcut="restore-page"></span></div>
+            <div><span>划词与悬停</span><kbd id="quick-key">Alt + T</kbd></div>
+          </details>
+        </section>
       </section>
       <section id="caption-settings" class="pane-grid" aria-label="视频字幕" hidden>
         <div class="settings-card caption-sheet">
