@@ -2,7 +2,7 @@
 
 网页、文件和视频字幕的双语阅读扩展。可用本机免密模型、OpenAI 兼容 API，或登录 ChatGPT。支持 Chrome 和 Edge。
 
-**[下载 Folio 0.4.0 · 素页](https://github.com/linksyou/folio/releases/download/v0.4.0/Folio-0.4.0.zip)**　[版本说明](https://github.com/linksyou/folio/releases/tag/v0.4.0) · [安装与更新](docs/TRY.md) · [隐私与格式](docs/READING.md)
+**[下载 Folio 0.4.1 · 素页阅读修订版](https://github.com/linksyou/folio/releases/download/v0.4.1/Folio-0.4.1.zip)**　[版本说明](https://github.com/linksyou/folio/releases/tag/v0.4.1) · [安装与更新](docs/TRY.md) · [隐私与格式](docs/READING.md)
 
 双语译文默认用靛色，深色时换成浅靛色。升级会保留你选过的网页字色。
 
@@ -10,7 +10,7 @@
 
 ## 安装
 
-下载上方的 `Folio-0.4.0.zip`，完整解压到准备长期保留的目录。在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，指向解压后的 `dist/extension`。
+下载上方的 `Folio-0.4.1.zip`，完整解压到准备长期保留的目录。在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，指向解压后的 `dist/extension`。
 
 已有旧版时，先保存校对稿，再[按原路径升级](docs/TRY.md#升级切回与卸载)。如果使用辅助程序，请一同更新。
 
