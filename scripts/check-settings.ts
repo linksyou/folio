@@ -20,7 +20,12 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
   await settings.setViewportSize({ width: 320, height: 640 });
   await worker.evaluate(() => { nativeFixture.holdTest = true; });
   const check = settings.locator("#test");
-  const checkWidth = (await check.boundingBox())!.width;
+  await check.scrollIntoViewIfNeeded();
+  await settings.mouse.move(4, 4);
+  const resting = (await check.boundingBox())!;
+  await check.hover();
+  assert.deepEqual(await check.boundingBox(), resting, "the cost hint should not move the button under the pointer");
+  const checkWidth = resting.width;
   await check.click();
   await check.filter({ hasText: "测试中" }).waitFor();
   assert(await check.isDisabled());
@@ -142,7 +147,7 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
   await settings.locator("#translation-leading").press("ArrowRight");
   await eventually(async () => worker.evaluate(async () => {
     const data = (await chrome.storage.local.get("translationAppearance")).translationAppearance as Record<string, unknown>;
-    return data.family === "song" && data.leading === 1.7 && data.fontScale === 1.1;
+    return data.family === "song" && data.leading === 1.8 && data.fontScale === 1.1;
   }), "font, leading and scale should persist together");
   assert(await settings.locator("#translation-style-preview").evaluate(el => getComputedStyle(el).fontFamily.includes("Songti")));
   assert.equal(await settings.locator("#size-current").innerText(),"110%");
@@ -163,7 +168,7 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
   await settings.getByRole("button", {name:"靛（默认）"}).click();
   await eventually(async () => worker.evaluate(async () => {
     const style = (await chrome.storage.local.get("translationAppearance")).translationAppearance as TranslationStyle;
-    return !style.ink && !style.textColor && style.family === "song" && style.leading === 1.7
+    return !style.ink && !style.textColor && style.family === "song" && style.leading === 1.8
       && style.fontScale === 1.1 && style.preset === "background";
   }), "returning to the default ink preserves all other reading choices");
   await settings.locator("#translation-style-reset").click();

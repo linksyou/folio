@@ -1,6 +1,6 @@
 /** Reuse a single disposable profile across real extension and host upgrades.
  * Set FOLIO_UPGRADE_BASE to the dist directory built from the 0.2.0 source.
- * FOLIO_UPGRADE_PREVIOUS optionally exercises the move from a 0.3.x trial. */
+ * FOLIO_UPGRADE_PREVIOUS optionally exercises the move from an earlier protocol-3 build. */
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -131,7 +131,7 @@ try {
   const previous = process.env.FOLIO_UPGRADE_PREVIOUS;
   if (previous) {
     const { version } = JSON.parse(await readFile(resolve(previous, "extension/manifest.json"), "utf8"));
-    assert.match(version, /^0\.3\.\d+$/);
+    assert.match(version, /^0\.(?:3\.\d+|4\.0)$/);
     assert.notEqual(version, currentVersion);
     await check(previous, version, settings, 3);
     await check(current, currentVersion, settings, 3);

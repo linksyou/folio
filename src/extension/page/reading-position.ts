@@ -34,17 +34,44 @@ function edge(row: HTMLElement, edges: Edges): Edge | undefined {
   return scope;
 }
 
+// The visible top can be below a site's sticky header. Probe only the
+// article column, so a toolbar in an unrelated sidebar cannot move the page.
+function readableTop(scope: Edge, row: HTMLElement, rect: DOMRect) {
+  const doc = row.ownerDocument;
+  const x = (Math.max(0, rect.left) + Math.min(scope.view.innerWidth, rect.right)) / 2;
+  let top = scope.top;
+  for (let el = doc.elementFromPoint?.(x, top + 1); el && el !== scope.element; el = el.parentElement) {
+    if (el === row || el.contains(row)) break;
+    const position = scope.view.getComputedStyle(el).position;
+    if (position !== "fixed" && position !== "sticky") continue;
+    const box = el.getBoundingClientRect();
+    // Ignore floating panels and full-screen overlays.
+    if (box.top <= scope.top + 1 && box.bottom < scope.top + (scope.bottom - scope.top) / 3) {
+      top = Math.max(top, box.bottom);
+    }
+  }
+  return top;
+}
+
 /** Save the first readable row of every affected scrollport. For a live
  * update, only writes above the reader can displace that row. */
 export function holdPosition(rows: Iterable<PageBlock>, changes?: Iterable<PageBlock>) {
   const edges: Edges = new Map();
   const moved = new Set<Edge>();
+  const measured = new Set<Edge>();
   const changed = new Set<PageBlock>();
   if (changes) {
     for (const block of changes) {
       changed.add(block);
       const scope = edge(block.element, edges);
-      if (scope && block.element.getBoundingClientRect().top < scope.top) moved.add(scope);
+      if (!scope || moved.has(scope)) continue;
+      const box = block.element.getBoundingClientRect();
+      if (box.top >= scope.top + (scope.bottom - scope.top) / 3) continue;
+      if (!measured.has(scope)) {
+        scope.top = readableTop(scope, block.element, box);
+        measured.add(scope);
+      }
+      if (box.top < scope.top) moved.add(scope);
     }
     if (!moved.size) return;
   }
@@ -56,14 +83,21 @@ export function holdPosition(rows: Iterable<PageBlock>, changes?: Iterable<PageB
     if (!scope || (changes && !moved.has(scope))) continue;
     const rect = row.getBoundingClientRect();
     if (rect.height <= 0 || rect.top >= scope.bottom || rect.bottom <= scope.top) continue;
-    // Anchor to the paragraph the reader is looking at: a row whose top is in
-    // the viewport, or one that still shows about a line above the fold. A
-    // small sliver left over from scrolling does not count, so a growing
-    // paragraph above it cannot push the paragraph being read down. A changed
-    // sliver is still preferred over an unchanged one.
-    const visible = rect.bottom - scope.top;
-    const inViewport = rect.top >= scope.top - 1 || visible >= 20;
-    const rank = inViewport ? 0 : changed.has(block) ? 1 : 2;
+    if (!measured.has(scope)) {
+      scope.top = readableTop(scope, row, rect);
+      measured.add(scope);
+      if (rect.bottom <= scope.top) continue;
+    }
+    // A provisional translation can extend an otherwise offscreen paragraph.
+    // When only its last line remains, keep the next passage still as tokens
+    // arrive. A longer visible passage (or the only one) stays anchored itself.
+    let minimum = 20;
+    if (rect.top < scope.top && block.output && changed.has(block)) {
+      const leading = parseFloat(scope.view.getComputedStyle(block.output).lineHeight);
+      if (leading > 0) minimum = Math.max(minimum, leading * 1.5);
+    }
+    const readable = rect.top >= scope.top - 1 || rect.bottom - scope.top >= minimum;
+    const rank = readable ? 0 : changed.has(block) ? 1 : 2;
     const saved = marks.get(scope);
     if (!saved || rank < saved.rank || (rank === saved.rank && rect.top < saved.y)) {
       marks.set(scope, { row, y: rect.top, rank });

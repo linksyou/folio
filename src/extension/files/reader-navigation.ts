@@ -25,13 +25,33 @@ export function readerNavigation(view: ReadingPassages) {
     const panel = paper.hidden ? media : paper;
     return tools.offsetHeight + (compact.matches && !panel.hidden && getComputedStyle(panel).position === "sticky" ? panel.offsetHeight : 0) + 14;
   }
-  function pin(change: () => void) {
+  function pin<T>(change: () => T, writing?: number): T {
+    // A later passage cannot push any visible row down. Avoid forcing a
+    // layout on every token of an offscreen translation.
+    if (writing !== undefined && ![...view.visible].some(index => index > writing)) return change();
+    if (window.scrollY <= tools.offsetHeight) return change();
     const top = inset();
-    const anchor = window.scrollY > tools.offsetHeight ? [...view.visible].sort((a, b) => a - b)
-      .map(index => view.rows[index]).find(row => row.getBoundingClientRect().bottom > top) : undefined;
-    const before = anchor?.getBoundingClientRect().top;
-    change();
-    if (anchor && before !== undefined) window.scrollBy(0, anchor.getBoundingClientRect().top - before);
+    let anchor: HTMLElement | undefined;
+    let before = 0;
+    for (const index of [...view.visible].sort((a, b) => a - b)) {
+      const row = view.rows[index];
+      const box = row.getBoundingClientRect();
+      if (box.bottom <= top || box.top >= innerHeight) continue;
+      const changing = index === writing || (writing === undefined && row.dataset.state === "preview");
+      if (changing && box.top < top && box.bottom - top < 1.5 * parseFloat(getComputedStyle(row).lineHeight)) continue;
+      if (writing !== undefined && index <= writing) break;
+      anchor = row;
+      before = box.top;
+      break;
+    }
+    const result = change();
+    if (anchor?.isConnected) {
+      // WebKit truncates fractional scroll offsets, accumulating drift over
+      // many lines. Use the nearest pixel, after any native adjustment.
+      const delta = Math.round(anchor.getBoundingClientRect().top - before);
+      if (delta) window.scrollBy({ top: delta, behavior: "instant" });
+    }
+    return result;
   }
   const arrange = readerReflow(view, inset);
   function reveal(row: HTMLElement, onlyIfOutside = false, match?: Range) {

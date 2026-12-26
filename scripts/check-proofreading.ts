@@ -35,6 +35,27 @@ export async function checkProofreading({reader, pick, translate, worker, downlo
   await row.locator(".edit-action").waitFor();
   await row.evaluate(e => window.scrollBy(0, e.getBoundingClientRect().top - 188));
   assert((await bounds()).stack);
+  const pen = row.locator(".edit-action");
+  const point = (await pen.boundingBox())!;
+  const opacity = () => pen.evaluate(async node => {
+    getComputedStyle(node).opacity;
+    await Promise.allSettled(node.getAnimations().map(a => a.finished));
+    return Number(getComputedStyle(node).opacity);
+  });
+  for (const dx of [-15, -2, 8]) {
+    await reader.mouse.move(point.x + dx, point.y + 16);
+    assert.equal(await opacity(), 1, "the pencil stays visible between the text and its margin");
+  }
+  assert(await row.locator(".result").evaluate(e => {
+    const font = document.documentElement.dataset.font === "serif" ? "--song" : "--text";
+    const sample = document.createElement("span");
+    sample.style.fontFamily = "var(" + font + ")";
+    e.append(sample);
+    const matches = getComputedStyle(e).fontFamily === getComputedStyle(sample).fontFamily;
+    sample.remove();
+    return matches;
+  }), "reader must use the selected typeface");
+  pass("file · proofreading pencil has no hover gap and the selected typeface is applied");
   await action("translation-only");
   assert(await row.locator(".source").isHidden());
   await reader.keyboard.down("o");

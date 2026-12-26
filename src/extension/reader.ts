@@ -135,7 +135,7 @@ function stop() {
   replacement = undefined;
   article.removeAttribute("data-revising");
   old?.close();
-  view.discardPreviews();
+  nav.pin(view.discardPreviews);
   render();
 }
 
@@ -278,9 +278,9 @@ async function translate(refine = false, only?: number) {
       update(i, text, state, reason) {
         if (current !== session) return;
         const part = doc.passages[i];
-        const value = state === "failed"
+        const value = nav.pin(() => state === "failed"
           ? view.update(i, reason?.message ?? "未译出", state, "zh-CN")
-          : view.update(i, text, state, target ?? "");
+          : view.update(i, text, state, target ?? ""), i);
         if (state === "done" || state === "skipped") shelf.changed(i);
         if (value && (state === "done" || state === "preview")) firstMs ??= Math.round(performance.now() - began);
         if (state === "done") {

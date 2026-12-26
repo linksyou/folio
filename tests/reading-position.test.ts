@@ -99,3 +99,38 @@ test("with no row inside the viewport a straddling row is still held", () => {
     assert.deepEqual(scrolls, [60]);
   } finally { dom.window.close(); }
 });
+
+test("a late line above the next readable paragraph compensates only the residual shift", () => {
+  const { dom, live, blocks, scrolls } = setup([{top:-110, bottom:29}, {top:42, bottom:180}]);
+  try {
+    const span = dom.window.document.createElement("span");
+    span.style.lineHeight = "30px";
+    blocks[0].element.append(span);
+    blocks[0].output = span;
+    const restore = holdPosition(blocks, [blocks[0]]);
+    // The browser already compensated for most of the new lines.
+    live[0].top -= 112;
+    live[0].bottom += 8;
+    live[1].top += 8;
+    restore?.();
+    assert.deepEqual(scrolls, [8]);
+    const again = holdPosition(blocks, [blocks[0]]);
+    again?.();
+    assert.deepEqual(scrolls, [8], "no second scroll when the browser has held the position");
+  } finally { dom.window.close(); }
+});
+
+test("a long translation being read stays anchored even when there is a second paragraph", () => {
+  const { dom, live, blocks, scrolls } = setup([{top:-85, bottom:180}, {top:198, bottom:295}]);
+  try {
+    const span = dom.window.document.createElement("span");
+    span.style.lineHeight = "32px";
+    blocks[0].element.append(span);
+    blocks[0].output = span;
+    const restore = holdPosition(blocks, [blocks[0]]);
+    live[0].bottom += 160;
+    live[1].top += 160;
+    restore?.();
+    assert.deepEqual(scrolls, []);
+  } finally { dom.window.close(); }
+});

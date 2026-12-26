@@ -2,15 +2,15 @@
 
 网页、文件和视频字幕的双语阅读扩展。可用本机免密模型、OpenAI 兼容 API，或登录 ChatGPT。支持 Chrome 和 Edge。
 
-**[下载 Folio 0.3.3 · 朱批](https://github.com/linksyou/folio/releases/download/v0.3.3/Folio-0.3.3.zip)**　[版本说明](https://github.com/linksyou/folio/releases/tag/v0.3.3) · [安装与更新](docs/TRY.md) · [隐私与格式](docs/READING.md)
+**[下载 Folio 0.4.0 · 素页](https://github.com/linksyou/folio/releases/download/v0.4.0/Folio-0.4.0.zip)**　[版本说明](https://github.com/linksyou/folio/releases/tag/v0.4.0) · [安装与更新](docs/TRY.md) · [隐私与格式](docs/READING.md)
 
-双语译文默认用青黛，深色时换成浅青灰。升级会保留你选过的网页字色。
+双语译文默认用靛色，深色时换成浅靛色。升级会保留你选过的网页字色。
 
 文件默认上下双语阅读。校对时点查找旁的分栏图标，左边看原文，右边改译文。再点一次就回到上下。切换时保留当前段和正在编辑的文字，无需重新翻译。
 
 ## 安装
 
-下载上方的 `Folio-0.3.3.zip`，完整解压到准备长期保留的目录。在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，指向解压后的 `dist/extension`。
+下载上方的 `Folio-0.4.0.zip`，完整解压到准备长期保留的目录。在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，指向解压后的 `dist/extension`。
 
 已有旧版时，先保存校对稿，再[按原路径升级](docs/TRY.md#升级切回与卸载)。如果使用辅助程序，请一同更新。
 
@@ -36,9 +36,9 @@ npm run install:host -- --browser chrome
 
 | 想做什么 | 操作 |
 |---|---|
-| 翻译网页 | 点「翻译此页」或朱红箭头。翻译中可停止，完成后点域名可停止续译。 |
+| 翻译网页 | 点「翻译此页」。翻译中可停止，完成后点域名可停止续译。 |
 | 只看译文 | 在弹窗切换「仅译文」。改样式或字号会沿用已有译文。 |
-| 换网页译文字色 | 在「设置 → 阅读 → 译文字色」选色，第一颗是青黛。只换字色会保留字号、行距和标记。 |
+| 换网页译文字色 | 在「设置 → 阅读 → 译文字色」选色，第一颗是靛色。只换字色会保留字号、行距和标记。 |
 | 清除网页译文 | 在「设置 → 网站」按站清除，或清除全部缓存。网站规则可以单独移除。 |
 | 常读某网站 | 点弹窗底部的本站规则。开启自动翻译需单独授权。 |
 | 查一句话 | 开启「划词」。点「译」翻选中的词。双向箭头可[改选整句](docs/WORD.md)。悬停时按 Alt + T（Mac 为 ⌥ T）。 |
@@ -78,7 +78,7 @@ npm run test:layout
 npm run test:installed
 # 可选。指向从 3db4bee 构建的 0.2.0 目录，在临时 Chrome 配置里验证升级和切回。
 FOLIO_UPGRADE_BASE=/path/to/folio-0.2.0/dist npm run test:upgrade
-# 加 FOLIO_UPGRADE_PREVIOUS=/path/to/folio-0.3.2/dist 可再验证从上一版升级。
+# 加 FOLIO_UPGRADE_PREVIOUS=/path/to/folio-0.4.0/dist 可再验证从上一版升级。
 npm run test:terms
 npm run test:native
 npm run test:loopback

@@ -33,6 +33,7 @@ export interface TranslationStyle {
   backgroundColor?: string;
 }
 
+export const DEFAULT_LEADING = 1.75;
 export const DEFAULT_TRANSLATION_STYLE: Readonly<TranslationStyle> = {
   preset: "border", fontScale: 1,
 };
@@ -88,7 +89,7 @@ export function translationStyleCss(
   const family = style.family === "song" ? '"Songti SC", STSong, "Noto Serif CJK SC", SimSun, serif'
     : style.family === "sans" ? 'system-ui, "PingFang SC", "Microsoft YaHei", sans-serif' : "";
   const decoration: Record<TranslationStyle["preset"], string> = {
-    border: "padding-inline-start: .8em; border-inline-start: 2px solid var(--folio-accent);",
+    border: "padding-inline-start: .68em; border-inline-start: 2px solid color-mix(in srgb, currentColor 32%, transparent);",
     background: "padding: .55em .75em; border-radius: .4em; background-color: var(--folio-background);",
     underline: "text-decoration: underline; text-decoration-color: var(--folio-accent); text-decoration-thickness: 1px; text-underline-offset: .22em;",
     plain: "",
@@ -100,7 +101,16 @@ export function translationStyleCss(
       --folio-background: ${style.backgroundColor ?? DEFAULT_TRANSLATION_COLORS.light.backgroundColor};
       box-sizing: border-box;
       display: block;
-      margin-block: .5em .9em;
+      margin-block: .36em 1.18em;
+      margin-inline: 0;
+      text-indent: 0;
+      text-transform: none;
+      letter-spacing: normal;
+      word-spacing: normal;
+      word-break: normal;
+      animation: none !important;
+      transition: none !important;
+      transform: none !important;
       padding: 0;
       border: 0;
       border-radius: 0;
@@ -109,7 +119,7 @@ export function translationStyleCss(
       font: inherit;
       font-size: ${Math.round(style.fontScale * 100)}%;
       ${family ? `font-family: ${family};` : ""}
-      line-height: ${style.leading ?? 1.65};
+      line-height: ${style.leading ?? DEFAULT_LEADING};
       text-decoration: none;
       text-autospace: normal;
       line-break: auto;
@@ -125,11 +135,17 @@ export function translationStyleCss(
         color: rgb(from currentColor ${pageInk} / 1);
       }
     }` : ""}
-    ${selector}[aria-busy="true"] { opacity: .88; }
-    :where(h1,h2,h3,[role=heading]) > ${selector}:not([data-folio-single]) {
-      font-size: ${Math.round(style.fontScale * 84)}%;
+    ${selector}:not([data-folio-single]) {
+      font-weight: 400;
+      text-wrap: wrap;
+    }
+    :where(li,td,th,dd) > ${selector}:not([data-folio-single]) {
+      margin-block: .2em .55em;
+    }
+    :is(h1,h2,h3,h4,h5,h6,[role=heading]) > ${selector}:not([data-folio-single]) {
+      font-size: max(${Math.round(style.fontScale * 74)}%, min(1em, ${style.fontScale}rem));
       font-weight: 500;
-      margin-block: .15em 0;
+      margin-block: .2em 0;
       line-height: 1.4;
       text-wrap: balance;
     }
@@ -138,7 +154,7 @@ export function translationStyleCss(
       text-decoration-thickness: 1px;
     }
     ${style.preset === "border" && !style.backgroundColor
-      ? `:where(h1,h2,h3,[role=heading]) > ${selector}, ${selector}[data-folio-single] { border: 0; padding: 0; }` : ""}
+      ? `:where(h1,h2,h3,h4,h5,h6,[role=heading]) > ${selector}, ${selector}[data-folio-single] { border: 0; padding: 0; }` : ""}
     ${(style.preset === "plain" || style.preset === "border") && !style.ink && !style.textColor && !style.backgroundColor
       ? `${selector}[data-folio-single] { color: inherit; margin-block: 0; }` : ""}
     @media (prefers-color-scheme: dark) {

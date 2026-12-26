@@ -57,7 +57,11 @@ export async function viewportAnchorRegression() {
   }
   const modes = await displayChanges();
   const panel = await displayChanges(true);
-  return {name:"viewport-anchor", drift, modes, panel};
+  const streaming = [];
+  for (const anchoring of ["none", "auto"] as const) {
+    for (const nested of [false, true]) streaming.push(await streamAcrossFold(anchoring, nested));
+  }
+  return {name:"viewport-anchor", drift, modes, panel, streaming};
 }
 
 async function displayChanges(panel = false) {
@@ -112,4 +116,61 @@ async function displayChanges(panel = false) {
     offsets.push(repeated);
     return offsets;
   } finally { engine.dispose(); }
+}
+
+// A sticky header hides the source and all but the last line of its
+// streaming translation. Later chunks must not undo a wheel stroke.
+async function streamAcrossFold(anchor: "auto" | "none", nested: boolean) {
+  document.body.innerHTML = `<style>
+    html,body,main{margin:0;overflow-anchor:${anchor}}
+    main{${nested ? "height:410px;overflow-y:auto;" : ""}}
+    header{position:sticky;top:0;height:52px;background:white;z-index:1}
+    p{width:420px;margin:0;font:18px/28px Georgia}
+    .folio-translation{display:block;font:18px/32px serif}
+  </style><main><header>Reading</header>${Array.from({length:48}, (_,i) =>
+    `<p>The author describes how a transaction survives a sudden loss of power in section ${i} of the manual.</p>`).join("")}</main>`;
+  window.scrollTo(0,0);
+  const advance = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  let preview!: (value: string) => void;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const engine = new PageTranslator(document, {
+    async translate(_job, _revision, [{id}], options) {
+      preview = value => options?.onProgress?.([{id, text:value}]);
+      await gate;
+      return {ok:true, result:[{id,text:"译文。"}]};
+    },
+    async cancel() {},
+  });
+  try {
+    engine.setSchedule({workers:1, individual:true, useContext:true});
+    engine.handle("start","partial","model");
+    await advance();
+    let text = "尚未结束。";
+    preview(text);
+    await advance();
+    const first = document.querySelector("p")!;
+    const next = first.nextElementSibling!;
+    const scroller = nested ? document.querySelector("main")! : document.scrollingElement!;
+    const top = () => next.getBoundingClientRect().top;
+    if (!first.querySelector(".folio-translation")) throw Error("Missing first preview");
+    scroller.scrollTop += top() - 84;
+    await advance();
+    const offsets = [];
+    for (const move of [4, 10, 17, 28]) {
+      scroller.scrollTop += move;
+      const y = top();
+      text += "追加的译文应当出现在视口上方，下一段保持在刚才读到的地方。".repeat(2);
+      preview(text);
+      await advance();
+      if (!first.textContent?.includes(text)) throw Error("Missing continuation");
+      offsets.push(top() - y);
+    }
+    if (offsets.some(n => Math.abs(n) > 1)) throw Error(`Scroll reversed by ${offsets}px, ${anchor}, nested=${nested}`);
+    return offsets;
+  } finally {
+    engine.handle("stop");
+    release();
+    engine.dispose();
+  }
 }

@@ -155,14 +155,21 @@ export class FloatingControls {
     const { total, completed, failed, skipped = 0 } = this.state;
     const count = total > skipped ? `${completed} / ${total-skipped}` : "";
     this.trigger.style.setProperty("--progress", total ? (completed + skipped) / total * 100 + "%" : "0%");
-    this.trigger.title = this.state.status === "idle" ? label : feedback.working ? feedback.progress : feedback.message;
+    // Native titles restart their hover timer on every progress tick. Keep
+    // status in the live region and reserve the final counter width instead.
+    if (feedback.working) {
+      const digits = String(Math.max(1, total - skipped)).length;
+      this.badge.style.setProperty("--digits", String(digits));
+    }
     this.badge.hidden = this.panelOpen || !feedback.problem && !feedback.working;
-    this.badge.textContent = feedback.working ? count : failed ? `${failed} 段失败` : "翻译受阻";
+    const badge = feedback.working ? count : failed ? `${failed} 段失败` : "翻译受阻";
+    if (this.badge.textContent !== badge) this.badge.textContent = badge;
     this.badge.dataset.problem = String(feedback.problem);
     this.badge.setAttribute("aria-expanded", String(this.panelOpen));
     this.panel.hidden = !this.panelOpen;
     if (!this.panelOpen || feedback.working) this.more.open = false;
-    this.announcement.textContent = feedback.working ? feedback.progress : feedback.message;
+    const announcement = feedback.working ? feedback.progress : feedback.message;
+    if (this.announcement.textContent !== announcement) this.announcement.textContent = announcement;
     if (!this.panelOpen) return;
     this.message.hidden = !feedback.problem && (feedback.working || !!completed);
     this.message.textContent = this.state.error ? pageError(this.state.error).message : feedback.message;

@@ -123,7 +123,7 @@ details[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
 .test-details { flex: 1 0 7em; min-width: 0; font-size: 13px; line-height: 18px; }
 #test-hint { display: block; }
 @media (hover: hover) and (pointer: fine) {
-  .connection-test:not(:hover, :focus-within) #test-hint { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .connection-test:not(:hover, :focus-within) #test-hint { clip-path: inset(50%); }
 }
 #test-result { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--accent); }
 .footer-actions { margin-top: 20px; padding: 10px 0; gap: 20px; justify-content: flex-end; }
@@ -176,8 +176,8 @@ details[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
   min-height: 328px;
 }
 .settings-card.translation-preview-card h2 { font: 400 34px/1.22 var(--book); letter-spacing: -.025em; margin-bottom: .78em; }
-.translation-preview-original { margin: 0 0 16px; }
-#appearance-settings #translation-style-preview { margin: 0; }
+.translation-preview-original { margin: 0; }
+#appearance-settings #translation-style-preview { margin-block-end: 0; }
 .floating { padding: 6px 0; }
 .setting-toggle { min-height: 60px; }
 .keyboard-shortcuts { border-top: 1px solid var(--rule); padding: 6px 0; }
@@ -287,7 +287,6 @@ details[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
   .settings-nav svg { display: none; }
   .settings-card.translation-preview-card h2 { font-size: 24px; margin: 0 0 10px; }
   .translation-preview-card { padding: 18px; font-size: 16px; }
-  .translation-preview-original { margin: 0 0 8px; }
   .style-sheet .proof-choices { --step: 66px; margin-right: 0; }
   .style-sheet .slider-row { min-height: 58px; }
   .pattern { font-size: 22px; }

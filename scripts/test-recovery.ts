@@ -162,6 +162,13 @@ try {
     });
     const bounds = await panel.boundingBox();
     assert(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 360 && bounds.y >= 0 && bounds.y + bounds.height <= 640, JSON.stringify(bounds));
+    const trigger = controls.locator(".trigger");
+    const docked = (await trigger.boundingBox())!;
+    assert.equal(docked.x + docked.width, 360, "the tab should sit on the right edge");
+    assert(docked.width >= 24 && docked.height >= 40);
+    assert.equal(await trigger.evaluate(el => getComputedStyle(el, "::before").width), "18px");
+    await trigger.hover();
+    assert.deepEqual(await trigger.boundingBox(), docked, "hover may not slide the tab over the text");
     await primary.focus();
     assert.equal(await primary.evaluate(el => getComputedStyle(el).outlineStyle), "solid");
     assert.equal(await controls.locator(".trigger").evaluate(el => getComputedStyle(el).transitionDuration), "0s");

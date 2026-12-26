@@ -9,6 +9,8 @@ const css = readingTheme(".trigger, .badge, .panel") + `
     margin: 0 !important; padding: 0 !important; border: 0 !important;
     z-index: 2147483646 !important;
     direction: ltr !important;
+    transform: none !important; transition: none !important; animation: none !important;
+    opacity: 1 !important;
   }
   :host([hidden]) { display: none !important; }
   @media (max-width: 520px) { :host([data-quick-open]) { display: none !important; } }
@@ -41,6 +43,9 @@ const css = readingTheme(".trigger, .badge, .panel") + `
     border: 1px solid var(--rule); box-shadow: var(--shadow);
   }
   :host([data-edge="left"]) .badge { right: auto; left: 46px; }
+  .trigger[data-status="running"] + .badge {
+    width: calc(24px + (var(--digits, 1) * 2 + 2) * 1ch);
+  }
   .badge[data-problem="true"] { color: var(--error); background: var(--warning); }
   .panel {
     --gutter: 64px;
@@ -69,6 +74,33 @@ const css = readingTheme(".trigger, .badge, .panel") + `
   .actions { display: flex; flex-wrap: wrap; gap: 6px; }
   .actions button { margin-top: 7px; flex-grow: 1; }
   details button { margin-top: 6px; width: 100%; background: transparent; color: var(--muted); }
+  /* Keep the tab in the gutter even while hovered or focused. A wider
+     transparent hit area is useful on touch screens. Dragging stays free. */
+  @media (max-width: 710px) {
+    :host(:not([data-dragging])) { width: 24px !important; }
+    :host([data-edge="right"]:not([data-dragging])) { right: 0 !important; }
+    :host([data-edge="left"]:not([data-dragging])) { left: 0 !important; }
+    :host(:not([data-dragging])) .trigger {
+      width: 100%; padding: 0; background: transparent; border: 0; box-shadow: none;
+      justify-items: end; position: relative;
+    }
+    :host(:not([data-dragging])) .trigger::before {
+      content: ""; position: absolute; width: 18px; inset-block: 0; border: 1px solid var(--rule);
+      background: var(--paper); border-radius: 9px 0 0 9px; border-right: 0;
+    }
+    :host(:not([data-dragging])) .trigger[data-status="running"]::before {
+      background: linear-gradient(to top, var(--tint) var(--progress), var(--paper) 0);
+      border-color: var(--accent);
+    }
+    :host(:not([data-dragging])) .trigger svg { width: 12px; position: relative; margin-inline: 3px; }
+    :host([data-edge="left"]:not([data-dragging])) .trigger { justify-items: start; }
+    :host([data-edge="left"]) .trigger::before { transform: scaleX(-1); }
+    .trigger:focus-visible { outline-offset: -2px; }
+    .trigger[data-status="running"] + .badge[data-problem="false"] { display: none; }
+  }
+  @media (max-width: 710px) and (pointer: coarse) {
+    :host(:not([data-dragging])) { width: 40px !important; }
+  }
   @media (max-width: 300px) {
     .panel { --gutter: 14px; }
     .trigger[aria-expanded="true"] { visibility: hidden; }

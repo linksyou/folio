@@ -1,6 +1,7 @@
 import { required } from "./ui.js";
 import { readingInk } from "./theme.js";
 import {
+  DEFAULT_LEADING,
   DEFAULT_TRANSLATION_COLORS,
   DEFAULT_TRANSLATION_STYLE,
   FONT_SCALES, INKS,
@@ -56,7 +57,7 @@ export function initializeTranslationStyle(): void {
     for (const b of families) b.setAttribute("aria-pressed",String(b.dataset.family === (style.family ?? "")));
     font.style.setProperty("--choice", String(families.findIndex(b => b.ariaPressed === "true")));
     showSlider(size, FONT_SCALES.indexOf(style.fontScale), Math.round(style.fontScale * 100) + "%");
-    showSlider(leading, style.leading ?? 1.65, (style.leading ?? 1.65).toFixed(2));
+    showSlider(leading, style.leading ?? DEFAULT_LEADING, (style.leading ?? DEFAULT_LEADING).toFixed(2));
     previewStyle.textContent = translationStyleCss(style, "#translation-style-preview");
     const defaults = DEFAULT_TRANSLATION_COLORS[darkScheme?.matches ? "dark" : "light"];
     for (const control of colorControls) {
