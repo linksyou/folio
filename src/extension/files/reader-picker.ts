@@ -27,7 +27,7 @@ export function readerPicker({ load, pair, format, blocked, busy, saved, error }
     pending = clip;
     pick.accept = clip ? ".srt,.vtt" : accept;
     el("welcome-title").textContent = clip ? "视频字幕" : "翻译文件";
-    el("formats").textContent = clip ? "SRT · VTT" : formats;
+    el("formats").textContent = clip ? "请配对 SRT 或 VTT 字幕，视频不会自动转写" : formats;
     const name = el("clip-name");
     name.textContent = name.title = clip?.name ?? "";
     el("chosen-clip").hidden = !clip;

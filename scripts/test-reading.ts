@@ -26,7 +26,7 @@ async function exercise(path: string, before = false) {
   const manifestPath = resolve(extension, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   assert(!manifest.host_permissions);
-  manifest.host_permissions = ["https://folio.test/*", "https://github.com/*"];
+  manifest.host_permissions = ["https://folio.test/*", "https://github.com/*", "https://www.youtube.com/*"];
   await writeFile(manifestPath, JSON.stringify(manifest));
   const ctx = await chromium.launchPersistentContext(resolve(temp, "profile"), {
     channel: process.env.FOLIO_BROWSER_CHANNEL || "chromium", executablePath: process.env.FOLIO_BROWSER_EXECUTABLE,
@@ -78,12 +78,12 @@ async function exercise(path: string, before = false) {
     }
     const web = await ctx.newPage();
     const clip = await readFile("tests/fixtures/lake.webm");
-    await ctx.route(/^https:\/\/(folio\.test|github\.com)\//u, route => {
+    await ctx.route(/^https:\/\/(folio\.test|github\.com|www\.youtube\.com)\//u, route => {
       const path = new URL(route.request().url()).pathname;
       if (path === "/lake.webm") {
         return serveClip(route, clip);
       }
-      return route.fulfill({ contentType: "text/html", body: html(path === "/movie" ? movie : article) });
+      return route.fulfill({ contentType: "text/html", body: html(path === "/movie" || path === "/watch" ? movie : article) });
     });
     await web.goto("https://github.com/folio/story");
     const popup = await ctx.newPage();
@@ -98,6 +98,11 @@ async function exercise(path: string, before = false) {
     await open();
     const panel = popup.locator(".panel");
     await panel.screenshot({ path: snap(before ? "before-popup" : "popup") });
+    if (!before && process.env.FOLIO_PLAYER_ONLY === "1") {
+      await checkPlayer({web, popup, worker, calls, click, open});
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (!before && process.env.FOLIO_QUICK_ONLY === "1") {
       await exerciseQuick({web, popup, worker, open, snap, eventually, pass});
       assert.deepEqual(errors, []);

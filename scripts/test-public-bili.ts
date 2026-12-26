@@ -30,7 +30,7 @@ The test ends here.
 const tap = await modelTap(process.env.FOLIO_LOCAL_MODEL_URL ?? "",["Subtitle layout","second line","test ends"]);
 const log:Record<string,unknown> = {url,model,requests:tap.calls,synthetic:sample};
 try {
-  const ctx = await launchInstalled(root,"dist",[new URL(url).origin],"zh-CN");
+  const ctx = await launchInstalled(root,process.env.FOLIO_TEST_DIST ?? "dist",[new URL(url).origin],"zh-CN");
   try {
     ctx.setDefaultTimeout(25_000);
     const popup = await ctx.newPage();
@@ -75,7 +75,14 @@ try {
     log.initial=await status();
     await popup.locator(".panel").screenshot({path:shot("panel")});
     console.log(JSON.stringify(log.initial),log.loginRequired,tap.calls.length);
-    if (log.loginRequired) assert.equal(tap.calls.length,0,"no preview or restricted tracks");
+    if (log.loginRequired) {
+      const hint = page.locator('[data-folio-ui="caption-status"]');
+      await hint.waitFor({state:"visible"});
+      log.hint = await hint.textContent();
+      assert.match(String(log.hint),/登录 B 站/);
+      await page.screenshot({path:shot("login")});
+      assert.equal(tap.calls.length,0,"no preview or restricted tracks");
+    }
     await popup.locator("#local-caption").setInputFiles({
       name:"layout-only.srt",mimeType:"application/x-subrip",buffer:Buffer.from(sample),
     });

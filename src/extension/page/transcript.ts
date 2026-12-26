@@ -72,25 +72,38 @@ export function transcriptTimeline(lines: Segment[], duration: number) {
   return cues.length && cues.length <= 12000 ? new CaptionTimeline("transcript",cues) : undefined;
 }
 
-export function openTranscript() {
-  // Only invoked by the user pressing the transcript action in the popup.
-  const button = document.querySelector<HTMLButtonElement>(show);
-  if (!button) return;
-  if (!button.getClientRects().length) {
-    document.querySelector<HTMLElement>("ytd-watch-metadata #description-inline-expander #expand")?.click();
-  }
-  const visible = [...document.querySelectorAll<HTMLButtonElement>(show)].find(b=>b.getClientRects().length);
-  visible?.click();
-  return !!visible;
-}
-
-export function hasTranscriptAction() {
-  return !!document.querySelector(show);
-}
-export function panelFor(video: HTMLVideoElement) {
+function watchFor(video: HTMLVideoElement) {
   const watch = video.closest("ytd-watch-flexy");
   const id = new URL(location.href).searchParams.get("v");
   if (!watch || !id || (watch.hasAttribute("video-id") && watch.getAttribute("video-id") !== id)) return;
+  return watch;
+}
+
+export function hasTranscriptAction(video: HTMLVideoElement) {
+  return !!watchFor(video)?.querySelector(show);
+}
+
+// Only the current watch page's public transcript control. Never toggle CC,
+// follow a link, or take over a panel the viewer is already using.
+export function openTranscript(video: HTMLVideoElement, manual: boolean) {
+  const watch = watchFor(video);
+  if (!watch || !manual && [...watch.querySelectorAll(visiblePanel)].some(p => p.getClientRects().length)) return false;
+  const buttons = () => [...watch.querySelectorAll<HTMLButtonElement>(show)]
+    .filter(b => !b.disabled && !b.form && !b.closest('a,[inert]'));
+  const candidates = buttons();
+  if (!candidates.length) return false;
+  if (!candidates.some(b => b.getClientRects().length)) {
+    const expand = watch.querySelector<HTMLElement>("ytd-watch-metadata #description-inline-expander #expand");
+    if (expand?.getClientRects().length && !expand.closest("a,form,[inert]")) expand.click();
+  }
+  const button = buttons().find(b => b.getClientRects().length);
+  button?.click();
+  return !!button;
+}
+
+export function panelFor(video: HTMLVideoElement) {
+  const watch = watchFor(video);
+  if (!watch) return;
   for (const panel of watch.querySelectorAll(visiblePanel)) {
     if (panel.getClientRects().length && panel.querySelector(rows)) return panel;
   }

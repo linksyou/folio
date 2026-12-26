@@ -8,6 +8,20 @@ export function playerSite(url: URL): Site | undefined {
   if (["www.bilibili.com","bilibili.com"].includes(url.hostname) && /^\/video\/(?:av|BV)/iu.test(url.pathname)) return "bilibili";
 }
 
+/** A time link or playlist parameter can change during playback. Keep the
+ * grant limited to this exact watch ID or Bilibili part, never the next video. */
+export function sameVideoPage(start: URL, href: string) {
+  if (start.href === href) return true;
+  const next = new URL(href);
+  if (next.origin !== start.origin || next.pathname !== start.pathname) return false;
+  switch (playerSite(start)) {
+    case "youtube": return !!start.searchParams.get("v") && start.searchParams.get("v") === next.searchParams.get("v");
+    case "bilibili": return (start.searchParams.get("p") || "1") === (next.searchParams.get("p") || "1")
+      && start.searchParams.get("cid") === next.searchParams.get("cid");
+    default: return false;
+  }
+}
+
 /** Accept only the actual subtitle asset that this player has already loaded.
  * No generated URLs, credentials, redirects or changes to query parameters. */
 export function trackAsset(url: URL, page: URL) {
@@ -41,7 +55,7 @@ async function read(response: Response) {
 }
 
 /** Scoped to one foreground video. Resource names never leave this module.
- * When the platform exposes no captions, use only a user-opened transcript
+ * When the platform exposes no captions, use only the public transcript control
  * or visible player lines. Do not probe a player API or change CC settings. */
 export class PlayerTrack {
   private readonly url = new URL(location.href);
@@ -50,9 +64,12 @@ export class PlayerTrack {
   private track?: CaptionTimeline;
   private loading?: AbortController;
   private loadedPanel?: Element;
+  private panelObserver?: MutationObserver;
   private nextCheck = 0;
   private canOpen = false;
   private newest = -1;
+  private openingUntil = 0;
+  private readonly created = performance.now();
 
   constructor(private video: HTMLVideoElement, private signal: AbortSignal, private refresh: () => void) {
     if (!this.site || typeof PerformanceObserver === "undefined") return;
@@ -64,12 +81,14 @@ export class PlayerTrack {
     observer.observe({type:"resource", buffered:this.site === "youtube"});
     signal.addEventListener("abort", () => {
       observer.disconnect();
+      this.panelObserver?.disconnect();
       this.loading?.abort();
       this.seen.clear();
       this.track = undefined;
     }, {once:true});
   }
-  get canOpenTranscript() { return this.canOpen && !this.track; }
+  get opening() { return !this.track && performance.now() < this.openingUntil; }
+  get canOpenTranscript() { return this.canOpen && !this.track && !this.opening; }
   get current() { return this.track; }
   get failed() {
     if (this.video.error) return true;
@@ -83,13 +102,17 @@ export class PlayerTrack {
     return this.site === "bilibili" && this.video.closest(".bpx-player-container")
       ?.querySelector(".bpx-player-ctrl-subtitle-box")?.textContent?.includes("登录可享");
   }
-  open() {
-    if (!this.canOpenTranscript || !this.live()) return false;
+  open(manual = true) {
+    if (!this.canOpenTranscript || !this.live() || !this.active) return false;
+    if (!manual && (this.video.seeking || this.video.ended || !Number.isFinite(this.video.duration) ||
+        this.youtubeCaptions() && performance.now() - this.created < 2500)) return false;
+    if (!openTranscript(this.video, manual)) return false;
+    this.openingUntil = performance.now() + 6000;
     this.nextCheck = 0;
-    return openTranscript();
+    return true;
   }
   private live() {
-    return !this.signal.aborted && this.video.isConnected && !document.hidden && location.href === this.url.href;
+    return !this.signal.aborted && this.video.isConnected && !document.hidden && sameVideoPage(this.url, location.href);
   }
 
   private observe(entry: PerformanceEntry) {
@@ -120,6 +143,7 @@ export class PlayerTrack {
   select(file?: CaptionTimeline) {
     this.loading?.abort();
     this.track = file;
+    this.panelObserver?.disconnect();
     this.loadedPanel = undefined;
     this.nextCheck = 0;
     this.refresh();
@@ -134,14 +158,30 @@ export class PlayerTrack {
     }
     if (this.track && this.loadedPanel?.isConnected) return;
     if (this.nextCheck > time || !this.active) return;
-    this.nextCheck = time + 900;
+    this.nextCheck = time + (this.opening ? 200 : 900);
     const panel = panelFor(this.video);
-    if (!panel) { this.canOpen = hasTranscriptAction(); return; }
+    if (!panel) {
+      this.panelObserver?.disconnect();
+      this.loadedPanel = undefined;
+      this.canOpen = hasTranscriptAction(this.video);
+      return;
+    }
     this.canOpen = false;
     const lines = segments(panel);
     if (lines.length && Number.isFinite(this.video.duration)) {
-      this.track = transcriptTimeline(lines, this.video.duration);
+      const updated = transcriptTimeline(lines, this.video.duration);
+      if (!updated) return;
+      const current = this.track;
+      if (!current || current.cues.length !== updated.cues.length || updated.cues.some((cue, i) => {
+        const prev = current.cues[i];
+        return cue.start !== prev.start || cue.end !== prev.end || cue.text !== prev.text;
+      })) this.track = updated;
+      // Some watch pages append rows in batches. Ignore active-line styling
+      // and debounce text changes through the existing inspection interval.
       this.loadedPanel = panel;
+      this.panelObserver?.disconnect();
+      this.panelObserver = new MutationObserver(() => { this.loadedPanel = undefined; });
+      this.panelObserver.observe(panel, { childList:true, characterData:true, subtree:true });
     }
   }
 }

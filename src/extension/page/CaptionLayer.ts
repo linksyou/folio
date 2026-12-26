@@ -7,6 +7,8 @@ export class CaptionLayer {
   private host = document.createElement("div");
   private translation = document.createElement("span");
   private original = document.createElement("span");
+  private notice = document.createElement("div");
+  private dismissed?: number;
   private fullscreen?: HTMLTrackElement;
   private cue?: VTTCue;
 
@@ -34,7 +36,8 @@ export class CaptionLayer {
         color:#fff;font:500 clamp(15px,2vw,26px)/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
       :host([hidden]),span:empty{display:none!important}
       span{display:block;margin:3px auto;padding:0 .3em;width:fit-content;max-width:100%;
-        box-sizing:border-box;text-shadow:0 1px 2px #000a,0 0 12px #0006;
+        box-sizing:border-box;text-shadow:0 1px 2px #000,0 0 4px #000e,0 0 12px #0008;
+        background:rgb(0 0 0 / calc(var(--folio-opacity) * .55));border-radius:.18em;
         text-wrap:balance;overflow-wrap:anywhere;white-space:pre-line}
       .original{font-size:.82em;color:#f2f2f0;font-weight:500}
       .translation{font-size:1.1em;font-weight:600;letter-spacing:.02em}
@@ -134,6 +137,37 @@ export class CaptionLayer {
     if (!video || !line) return;
     this.show(video, line, this.translation.textContent ?? "");
   }
+  // A closed popup must not leave the viewer guessing through a silent intro.
+  hint(video: HTMLVideoElement, message: string) {
+    const root = document.fullscreenElement ?? document.documentElement;
+    if (root === video || !message) return this.clearHint();
+    if (this.notice.textContent !== message) {
+      this.notice.dataset.folioUi = "caption-status";
+      this.notice.setAttribute("role", "status");
+      this.notice.textContent = message;
+      this.notice.style.cssText = `all:initial;position:fixed!important;pointer-events:none!important;
+        z-index:2147483645;transform:translateX(-50%);box-sizing:border-box;text-align:center;
+        background:#111d;color:white;font:14px/1.5 system-ui;padding:6px 12px;border-radius:6px`;
+      root.append(this.notice);
+      clearTimeout(this.dismissed);
+      this.dismissed = window.setTimeout(() => this.notice.remove(), 5000);
+    }
+    this.moveHint(video);
+  }
+
+  moveHint(video: HTMLVideoElement) {
+    if (!this.notice.isConnected) return;
+    const r = video.getBoundingClientRect();
+    this.notice.style.maxWidth = r.width * .92 + "px";
+    this.notice.style.left = r.left + r.width / 2 + "px";
+    this.notice.style.top = r.top + Math.min(r.height * .12, 48) + "px";
+  }
+
+  clearHint() {
+    clearTimeout(this.dismissed);
+    if (this.notice.isConnected) this.notice.remove();
+  }
+
   hide() { this.host.hidden = true; this.original.textContent = this.translation.textContent = ""; this.leaveFullscreen(); }
-  remove() { this.controls.remove(); this.leaveFullscreen(); this.host.remove(); }
+  remove() { this.clearHint(); this.controls.remove(); this.leaveFullscreen(); this.host.remove(); }
 }

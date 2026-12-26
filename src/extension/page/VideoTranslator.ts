@@ -10,7 +10,7 @@ import { CaptionBuffer } from "./CaptionBuffer.js";
 import { isAlreadyTargetLanguage } from "./language.js";
 import { LANGUAGES, type TargetLanguage } from "../../shared/languages.js";
 import { NativeCaptions, pickVideo } from "./native-captions.js";
-import { PlayerTrack } from "./player-track.js";
+import { PlayerTrack, sameVideoPage } from "./player-track.js";
 import type { CaptionTimeline } from "./caption-timeline.js";
 
 type VideoSession = Pick<ReadingSession, "translate" | "close">;
@@ -28,8 +28,10 @@ export class VideoTranslator {
   private readonly buffer: CaptionBuffer;
   private current?: Line;
   private pending?: AbortController;
-  private url = location.href;
+  private readonly url = new URL(location.href);
+  private triedTranscript = false;
   private source?: string;
+  private waitingSince = 0;
   private timer?: number;
   private stopped = false;
   private state: VideoStatus = { state: "waiting", shown: 0, readyOnTime: 0 };
@@ -39,6 +41,7 @@ export class VideoTranslator {
   private readonly native = new NativeCaptions(track => this.layer.owns(track), this.tick);
   private readonly reposition = () => {
     if (this.video && this.current) this.layer.position(this.video, this.current);
+    else if (this.video) this.layer.moveHint(this.video);
   };
 
   constructor(private session: VideoSession, private target: TargetLanguage, bilingual: boolean) {
@@ -76,8 +79,14 @@ export class VideoTranslator {
       canOpenTranscript:this.media?.canOpenTranscript,
       cueCount:this.timeline?.cues.length ?? this.native.track?.cues?.length ?? 0 };
   }
-  useTranscript() { return this.media?.open(); }
-  setTrack(track?: CaptionTimeline) { this.media?.select(track); }
+  useTranscript() {
+    this.triedTranscript = true;
+    return this.media?.open();
+  }
+  setTrack(track?: CaptionTimeline) {
+    if (!track) this.triedTranscript = false;
+    this.media?.select(track);
+  }
 
   stop(message?: string) {
     if (this.stopped) return;
@@ -91,6 +100,7 @@ export class VideoTranslator {
   }
 
   private detach() {
+    this.layer.clearHint();
     this.mediaEvents?.abort();
     clearTimeout(this.seekTimer);
     clearTimeout(this.boundary);
@@ -114,6 +124,8 @@ export class VideoTranslator {
     this.detach();
     if (!video) return;
     this.video = video;
+    this.triedTranscript = false;
+    this.waitingSince = performance.now();
     this.source = video.currentSrc;
     this.mediaEvents = new AbortController();
     const options = { signal: this.mediaEvents.signal };
@@ -128,7 +140,7 @@ export class VideoTranslator {
       // On slow networks the destination can be known before the video
       // is buffered. Wait for the scrub to settle, then warm just this cue.
       this.seekTimer = window.setTimeout(() => {
-        if (!video.seeking || document.hidden || this.url !== location.href || !this.media?.active) return;
+        if (!video.seeking || document.hidden || pickVideo() !== video || !sameVideoPage(this.url, location.href) || !this.media?.active) return;
         const cue = this.timeline?.at(video.currentTime);
         if (cue && this.timeline) this.lookahead.warm(cue, this.timeline);
       }, 110);
@@ -174,8 +186,12 @@ export class VideoTranslator {
 
   private refresh() {
     if (this.stopped) return;
-    if (location.href !== this.url) { this.stop(); return; }
-    if (document.hidden) {
+    if (!sameVideoPage(this.url, location.href)) { this.stop(); return; }
+    const video = document.hidden ? undefined : pickVideo();
+    // Scrolling into the comments must not discard a local subtitle file
+    // or reopen a transcript. Pause requests while the same player is away.
+    if (document.hidden || (!video && this.video?.isConnected && this.source === this.video.currentSrc)) {
+      this.layer.clearHint();
       if (this.current) this.resetLine();
       this.buffer.cancel();
       this.lookahead.reset();
@@ -183,15 +199,18 @@ export class VideoTranslator {
       this.state.message = "切回视频后继续";
       return;
     }
-    const video = pickVideo();
+    // A sidecar chosen before loadedmetadata still belongs to this element's first source.
+    if (video && video === this.video && !this.source) this.source = video.currentSrc;
     if (video !== this.video || (video && video.currentSrc !== this.source)) this.attach(video);
     if (!video) {
       this.state.state = "waiting";
-      this.state.message = "等待视频";
+      const embedded = document.querySelector('iframe[src*="youtube.com/embed/"],iframe[src*="youtube-nocookie.com/embed/"],iframe[src*="player.bilibili.com/"]');
+      this.state.message = embedded ? "请在视频原站打开后再试" : "请将视频滚到可见位置";
       return;
     }
     this.sync(video);
     if (!this.media?.active) {
+      this.layer.clearHint();
       this.resetLine();
       this.buffer.cancel();
       this.lookahead.reset();
@@ -200,16 +219,27 @@ export class VideoTranslator {
       return;
     }
     const line = this.read(video);
+    // Try the watch page's own transcript once if the switch would otherwise
+    // silently wait. Never reopen it during a gap in a live caption stream.
+    const hasSource = !!this.timeline || !!this.native.track?.cues?.length;
+    if (line || hasSource) this.triedTranscript = true;
     if (!line) {
+      if (!this.triedTranscript && this.media.open(false)) this.triedTranscript = true;
       this.lookahead.leave(this.current);
       if (this.current) this.resetLine();
       this.state.state = "waiting";
-      this.state.message = this.timeline || this.native.track ? "等待对白" :
-        this.media?.loginRequired ? "播放器字幕需登录" :
-        this.media?.canOpenTranscript ? "可用视频文稿" : "请在播放器中打开字幕";
-      if (this.timeline && this.media?.active && !video.seeking && !video.ended && !video.paused) this.prefetch(video);
+      this.state.message = hasSource ? "等待对白" :
+        this.media.loginRequired ? "请登录 B 站并打开字幕" :
+        this.media.opening ? "正在读取文稿…" :
+        this.media.canOpenTranscript ? "可用视频文稿" : "请在播放器中打开字幕";
+      if (video.seeking || video.ended) this.layer.clearHint();
+      else {
+        if (!video.paused && this.timeline) this.prefetch(video);
+        this.explainWait(video, hasSource);
+      }
       return;
     }
+    this.layer.clearHint();
     this.state.state = "active";
     if (line.text === this.current?.text && line.start === this.current.start && line.native === this.current.native) {
       this.current.element = line.element;
@@ -241,8 +271,24 @@ export class VideoTranslator {
     if (!line.element || line.start !== undefined) this.prefetch(video);
   }
 
+  private explainWait(video: HTMLVideoElement, hasSource: boolean) {
+    if (hasSource) {
+      const next = this.timeline?.cues[this.timeline.next(video.currentTime)]?.start;
+      if (!this.state.encountered && next && next > video.currentTime + 2) {
+        const stamp = Math.floor(next / 60) + ":" + String(Math.floor(next % 60)).padStart(2, "0");
+        this.layer.hint(video, "已载入字幕 · 下一句 " + stamp);
+      } else this.layer.clearHint();
+      return;
+    }
+    if (this.media?.opening) return this.layer.clearHint();
+    if (performance.now() - this.waitingSince < 2500) return;
+    if (this.media?.loginRequired) this.layer.hint(video, "请登录 B 站开启字幕，或在 Folio 载入 SRT / VTT");
+    else if (this.media?.canOpenTranscript) this.layer.hint(video, "在 Folio 点「使用文稿」，或打开播放器字幕");
+    else if (!this.triedTranscript) this.layer.hint(video, "请打开播放器字幕，或在 Folio 载入 SRT / VTT");
+  }
+
   private isCurrent(video: HTMLVideoElement, line: Line) {
-    if (this.stopped || this.video !== video || line !== this.current || this.url !== location.href || this.source !== video.currentSrc) return false;
+    if (this.stopped || this.video !== video || line !== this.current || !sameVideoPage(this.url, location.href) || this.source !== video.currentSrc) return false;
     const latest = this.read(video);
     return latest?.text === line.text && latest.start === line.start;
   }

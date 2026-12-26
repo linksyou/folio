@@ -76,8 +76,11 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await eventually(async () => (await font()) > prior,"size");
   await bar.getByRole("button",{name:"减小字幕"}).click();
   const slider = bar.getByRole("slider");
+  const background = () => caption.locator(".translation").evaluate(e=>getComputedStyle(e).backgroundColor);
+  const oldColor = await background();
   await slider.press("ArrowLeft");
   assert.equal(await slider.inputValue(),"79");
+  assert.notEqual(await background(), oldColor);
   await slider.press("ArrowRight");
   await bar.getByRole("button",{name:"显示双语"}).click();
   await eventually(async () => await caption.locator("span").first().textContent()==="", "toolbar bilingual off");
@@ -212,6 +215,9 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await open();
   await click("#captions");
   await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent?.includes("打开字幕"));
+  const hint = web.locator('[data-folio-ui="caption-status"]');
+  await hint.waitFor({state:"visible"});
+  assert.match(await hint.innerText(), /SRT/);
   const external = "1\n00:00:00,000 --> 00:00:02,000\n" + dialogue[0][0]
     + "\n\n2\n00:00:03,000 --> 00:00:05,000\n" + dialogue[1][0] + "\n";
   await worker.evaluate(() => { nativeFixture.mode = "error:INVALID_RESPONSE"; });
@@ -223,11 +229,23 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   assert.equal(await caption.locator("span").last().textContent(),"");
   await worker.evaluate(() => { nativeFixture.mode = "ok"; });
   assert.equal(await popup.locator("#add-caption").textContent(),"移除字幕");
+  assert.equal(await hint.count(), 0);
   await seek(3.2);
   await currentCaption(dialogue[1][1]);
   pass("video · one malformed cue keeps its original and the next still translates");
   await seek(.2);
   await currentCaption(dialogue[0][1]);
+  const beforeAway = (await calls()).length;
+  await web.evaluate(() => {
+    document.body.style.height = "300vh";
+    scrollTo(0, innerHeight * 2);
+  });
+  await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent === "切回视频后继续");
+  await caption.waitFor({state:"hidden"});
+  await web.evaluate(() => { scrollTo(0,0); document.body.style.height = ""; });
+  await currentCaption(dialogue[0][1]);
+  assert.equal((await calls()).length, beforeAway);
+  pass("video · scrolling away and back retains the same file without resending");
   assert(!(await calls()).some(text=>text.includes("private-file-name")||text.includes("-->")));
   await click("#add-caption");
   await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent?.includes("打开字幕"));
@@ -304,4 +322,69 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await web.evaluate(() => history.pushState(null, "", "/different"));
   await caption.waitFor({ state: "detached" });
   pass("player layouts · missing track, YouTube and Bilibili DOM fixtures, interim words, SPA navigation");
+
+  // Fully intercepted watch page, no YouTube network or user profile.
+  const watch = async (occupied = false) => {
+    await web.goto("https://www.youtube.com/watch?v=fixture");
+    await web.waitForFunction(() => document.querySelector("video")!.readyState >= 2);
+    await web.evaluate(({occupied, first}) => {
+      const watch = document.createElement("ytd-watch-flexy");
+      watch.setAttribute("video-id", "fixture");
+      const player = document.querySelector(".html5-video-player")!;
+      document.body.prepend(watch);
+      watch.append(player);
+      const metadata = document.createElement("ytd-watch-metadata");
+      metadata.innerHTML = `<div id="description-inline-expander"><button id="expand">More</button>
+          <ytd-video-description-transcript-section-renderer hidden><button id="view">Transcript</button>
+          </ytd-video-description-transcript-section-renderer></div>`;
+      watch.append(metadata);
+      const button = metadata.querySelector<HTMLButtonElement>("#view")!;
+      metadata.querySelector<HTMLButtonElement>("#expand")!.onclick = () => { button.parentElement!.hidden = false; };
+      const panel = document.createElement("ytd-engagement-panel-section-list-renderer");
+      panel.setAttribute("visibility","ENGAGEMENT_PANEL_VISIBILITY_EXPANDED");
+      if (occupied) { panel.textContent = "Chapter list"; watch.append(panel); }
+      button.onclick = () => {
+        button.dataset.clicks = String(Number(button.dataset.clicks ?? 0) + 1);
+        panel.innerHTML = '<ytd-transcript-segment-renderer><b class="segment-timestamp">0:03</b><span class="segment-text"></span></ytd-transcript-segment-renderer>';
+        panel.querySelector(".segment-text")!.textContent = first;
+        watch.append(panel);
+      };
+    }, {occupied, first:dialogue[0][0]});
+    await open();
+    await click("#captions");
+  };
+  await watch();
+  await hint.waitFor({state:"visible"});
+  assert.match(await hint.innerText(), /0:03/);
+  await seek(3.3);
+  await currentCaption(dialogue[0][1]);
+  assert.equal(await hint.count(), 0);
+  await web.evaluate(text => {
+    history.replaceState(null,"","?v=fixture&t=6&list=sample");
+    const line = document.querySelector("ytd-transcript-segment-renderer")!;
+    const next = line.cloneNode(true) as Element;
+    next.querySelector(".segment-timestamp")!.textContent = "0:06";
+    next.querySelector(".segment-text")!.textContent = text;
+    line.after(next);
+  },dialogue[1][0]);
+  await seek(6.3);
+  await currentCaption(dialogue[1][1]);
+  await web.locator("ytd-engagement-panel-section-list-renderer").evaluate(e=>e.remove());
+  await seek(3.2);
+  await currentCaption(dialogue[0][1]);
+  assert.equal(await web.locator("#view").getAttribute("data-clicks"),"1");
+  await web.evaluate(() => history.pushState(null,"","?v=different"));
+  await caption.waitFor({state:"detached"});
+  pass("watch fixture · one switch, collapsed transcript, late rows, time links, panel closed and video changed");
+  await watch(true);
+  await popup.locator("#use-transcript").waitFor({state:"visible"});
+  await hint.waitFor({state:"visible"});
+  assert.equal(await web.locator("#view").getAttribute("data-clicks"),null);
+  await click("#use-transcript");
+  await seek(3.3);
+  await currentCaption(dialogue[0][1]);
+  await click("#captions");
+  await caption.waitFor({state:"detached"});
+  assert.equal(await hint.count(),0);
+  pass("watch fixture · respect an occupied panel, manual selection and cleanup");
 }

@@ -23,10 +23,12 @@ if (process.env.FOLIO_VIDEO_SAMPLE === "cs50") assert(course,"FOLIO_COURSE_DIR m
 const requested = process.env.FOLIO_VIDEO_SAMPLE;
 const sample = course ? "cs50" : requested === "sintel" || requested === "harvard" ? requested : "ted";
 const url = samples[sample];
+const switchOnly = process.env.FOLIO_VIDEO_SWITCH_ONLY === "1";
 // Allow a separate check of the public player with the university's own
 // subtitle download. Never count it as the player's built-in track.
 const sidecar = course ?? (sample === "harvard" && process.env.FOLIO_COURSE_SIDECAR === "1"
   ? process.env.FOLIO_COURSE_DIR : undefined);
+assert(!switchOnly || !sidecar, "The one-switch test cannot attach a subtitle file");
 const testSeconds = Number(process.env.FOLIO_VIDEO_SECONDS ?? 600);
 const begin = Number(process.env.FOLIO_VIDEO_FROM ?? 0);
 const until = begin + testSeconds;
@@ -37,11 +39,11 @@ const path = (file:string)=>resolve(out,file);
 await mkdir(out,{recursive:true});
 const tap = await modelTap(process.env.FOLIO_LOCAL_MODEL_URL ?? "", []);
 const root = await mkdtemp(resolve(tmpdir(),"folio-video-"));
-const results: Record<string,unknown> = { url, model, begin, testSeconds, localVideo:!!course, localCaptions:!!sidecar, calls:tap.calls };
+const results: Record<string,unknown> = { url, model, begin, testSeconds, switchOnly, localVideo:!!course, localCaptions:!!sidecar, calls:tap.calls };
 const save = () => writeFile(path("observations.json"),JSON.stringify(results,null,2));
 const tracks: { status:number; size:number }[] = [];
 try {
-  const ctx = await launchInstalled(root,"dist",[new URL(url).origin],"en-US");
+  const ctx = await launchInstalled(root,process.env.FOLIO_TEST_DIST ?? "dist",[new URL(url).origin],"en-US");
   try {
     ctx.setDefaultTimeout(35000);
     const popup = await ctx.newPage();
@@ -76,7 +78,7 @@ try {
       await page.waitForFunction(()=>{const el=document.querySelector("video");return el && el.readyState>=2 && !el.seeking;});
     }
     await v.hover({force:true});
-    if (!course && sample !== "harvard" && await button.getAttribute("aria-pressed")==="false") await button.click({force:true});
+    if (!switchOnly && !course && sample !== "harvard" && await button.getAttribute("aria-pressed")==="false") await button.click({force:true});
     await page.waitForTimeout(1200);
     await page.bringToFront();
     await popup.reload();
@@ -90,7 +92,7 @@ try {
     await popup.waitForFunction(()=>document.getElementById("video-controls")?.hidden===false);
     await page.waitForTimeout(1400);
     console.log("started",await status());
-    if (!sidecar && (await status())?.canOpenTranscript) {
+    if (!switchOnly && !sidecar && (await status())?.canOpenTranscript) {
       await popup.locator("#use-transcript").waitFor();
       await click("#use-transcript");
     }
@@ -133,8 +135,8 @@ try {
       const callbacks={ inspect() {
         const root=document.querySelector('[data-folio-ui="captions"]')?.shadowRoot;
         if (root && root!==host) {host=root;new MutationObserver(callbacks.inspect).observe(host,{subtree:true,childList:true,characterData:true});}
-        const text=host?.querySelector("span:last-child")?.textContent??"";
-        const source=host?.querySelector("span:first-of-type")?.textContent??"";
+        const text=host?.querySelector(".translation")?.textContent??"";
+        const source=host?.querySelector(".original")?.textContent??"";
         if (host?.host.getClientRects().length && text && (!previous || original!==source)) {
           seen.push({time:v.currentTime,wall:Date.now(),length:text.length});
         }
@@ -218,7 +220,7 @@ try {
       const answer = await page.waitForFunction(({at})=>{
         const v=document.querySelector("video") as HTMLVideoElement & {folioSeek?:number};
         if(!v.folioSeek||v.seeking||v.readyState<2||Date.now()-at<10)return;
-        const result=document.querySelector('[data-folio-ui="captions"]')?.shadowRoot?.querySelector("span:last-child");
+        const result=document.querySelector('[data-folio-ui="captions"]')?.shadowRoot?.querySelector(".translation");
         if(result?.getClientRects().length && result.textContent?.trim())return {ready:v.folioSeek-at,wall:Date.now(),time:v.currentTime,length:result.textContent.length};
       },{at},{timeout:20_000,polling:16}).then(h=>h.jsonValue(),()=>null);
       const correctTime = !!answer && (!timeline || timeline.at(answer.time)?.start===to);
@@ -235,6 +237,11 @@ try {
     results.final = await status();
     await save();
     assert(Number(results.played)>=testSeconds);
+    if (switchOnly) {
+      const shown = results.paint as {time:number}[];
+      assert(shown.length, "no translation displayed after enabling subtitles");
+      assert.equal((results.final as VideoStatus).state, "off");
+    }
   } catch(e) {
     for(const [i,p] of ctx.pages().entries()) await p.screenshot({path:path("debug-"+i+".png"),timeout:3000}).catch(()=>{});
     throw e;

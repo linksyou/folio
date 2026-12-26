@@ -2,6 +2,24 @@
 
 性能记录首先回答读者等了多久，再用同一次任务的阶段解释等待发生在哪里。首段、首屏和整页是三个不同结果；请求返回、DOM 写入和浏览器真正绘制也不能混称。本协议不复用历史单次网络数字作为当前版本的速度承诺。
 
+## 视频字幕
+
+先用 `npm run check` 构建。以下命令在临时的 Chromium 中运行。可将 `FOLIO_TEST_DIST` 指向安装包中的 `dist` 目录。临时配置会单独注册本机辅助程序，仅给测试站点授予权限。真实翻译只使用已启动的本机模型。
+
+```bash
+FOLIO_PLAYER_ONLY=1 npx --no-install tsx scripts/test-reading.ts
+
+export FOLIO_LOCAL_MODEL_URL=http://127.0.0.1:8080/v1
+FOLIO_VIDEO_SWITCH_ONLY=1 FOLIO_VIDEO_SAMPLE=ted FOLIO_VIDEO_OUTPUT=test-results/watch npx --no-install tsx scripts/test-public-video.ts
+FOLIO_VIDEO_OUTPUT=test-results/bili npx --no-install tsx scripts/test-public-bili.ts
+FOLIO_VIDEO_SAMPLE=cs50 FOLIO_COURSE_DIR=/path/to/course FOLIO_VIDEO_FROM=76 FOLIO_VIDEO_OUTPUT=test-results/course npx --no-install tsx scripts/test-public-video.ts
+```
+
+- 第一项使用模拟翻译服务和本地视频，覆盖文稿后续行、已打开的章节面板、时间链接、滚动、切换视频、全屏和停止。
+- 第二项在 YouTube 观看页只开 Folio「字幕」，不代点播放器 CC 或 Folio 的文稿按钮。可切到 `harvard`。第三项是 B 站匿名播放器加自备的三条测试字幕。登录受限时检查提示和零请求，另计手动载入结果。
+- 最后一项使用本地的 `lecture0-360p.mp4` 及 `lecture0.srt`。两个文件需要来自同一版课程。YouTube 和本地课程默认都尝试正常速率播放 600 秒，再跳转三次。可用 `FOLIO_VIDEO_SECONDS` 指定短测的播放秒数。
+- 查看各自目录中的 `observations.json`。分开记录媒体进度、实际耗时、字幕来源、可见文字、预译和中断。文稿插值不等于官方时间轴，DOM 采样不代表译文正确，短片或本地课程不能代替站内十分钟。
+
 ## 0.3 对照命令
 
 先在两个目录使用各自的锁文件安装并构建。对照网页用 `3db4bee`，历史单句用 `f0756c7`。不要用日常浏览器跑这些脚本。模型实测仅接受开发者自己启动的 `127.0.0.1` 兼容服务，使用临时配置，不读取已登记的账号。

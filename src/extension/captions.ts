@@ -5,6 +5,7 @@ import type { VideoStatus } from "../shared/protocol.js";
 import { ReadingSession } from "./reading-channel.js";
 import { DISPLAY_STORAGE_KEY, readDisplayMode } from "./display-settings.js";
 import { localTimeline } from "./page/caption-timeline.js";
+import { sameVideoPage } from "./page/player-track.js";
 import { VideoTranslator } from "./page/VideoTranslator.js";
 
 const scope = globalThis as typeof globalThis & { __folioCaptions?: boolean };
@@ -47,8 +48,13 @@ if (!scope.__folioCaptions) {
       });
       let owner: VideoTranslator | undefined;
       void Promise.all([session.ready, readDisplayMode().catch(() => undefined)]).then(([prefs, mode]) => {
-        if (session !== connecting || message.url !== location.href) { session.close(); return; }
+        if (session !== connecting) { session.close(); return; }
         connecting = undefined;
+        if (!sameVideoPage(new URL(message.url), location.href)) {
+          session.close();
+          last = { state:"off" };
+          return;
+        }
         owner = player = new VideoTranslator(session, prefs.target, mode !== "translation-only");
         player.start();
       }).catch(error => {

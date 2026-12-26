@@ -3,7 +3,19 @@ import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
 import {jsonTimeline, localTimeline, phrases, trackLimit} from "../src/extension/page/caption-timeline.js";
 import {segments,transcriptTimeline} from "../src/extension/page/transcript.js";
-import {trackAsset} from "../src/extension/page/player-track.js";
+import {sameVideoPage,trackAsset} from "../src/extension/page/player-track.js";
+
+test("video identity · allow time links, stop on another video, episode, origin or unknown page", () => {
+  const yt = new URL("https://www.youtube.com/watch?v=abc");
+  assert(sameVideoPage(yt, yt.href + "&t=38&list=xyz"));
+  for (const href of ["?v=xyz", "?list=abc", "/shorts/abc", "https://example.org/watch?v=abc"])
+    assert(!sameVideoPage(yt, new URL(href,yt).href));
+  const bv = new URL("https://www.bilibili.com/video/BV100/");
+  assert(sameVideoPage(bv,bv.href+"?p=1&t=58"));
+  assert(!sameVideoPage(bv,bv.href+"?p=2"));
+  assert(!sameVideoPage(bv,bv.href+"?cid=7"));
+  assert(!sameVideoPage(new URL("https://example.org/watch?v=abc"),"https://example.org/watch?v=abc&t=2"));
+});
 
 test("player asset · exact site, path, selected video and scheme, no credentials", () => {
   const page = new URL("https://www.youtube.com/watch?v=right");
