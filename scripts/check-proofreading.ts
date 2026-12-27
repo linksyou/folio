@@ -38,6 +38,9 @@ export async function checkProofreading({reader, pick, translate, worker, downlo
   const pen = row.locator(".edit-action");
   const point = (await pen.boundingBox())!;
   const opacity = () => pen.evaluate(async node => {
+    // A scroll can defer Chromium's :hover update until the next frame,
+    // even after elementFromPoint already hits the correct paragraph.
+    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
     getComputedStyle(node).opacity;
     await Promise.allSettled(node.getAnimations().map(a => a.finished));
     return Number(getComputedStyle(node).opacity);
