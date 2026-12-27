@@ -60,10 +60,13 @@ async function read(response: Response) {
 export class PlayerTrack {
   private readonly url = new URL(location.href);
   private readonly site = playerSite(this.url);
-  private readonly seen = new Set<string>();
+  private readonly readThrough = new Map<string, number>();
+  private selectedAsset?: string;
+  private reads = 0;
   private track?: CaptionTimeline;
   private loading?: AbortController;
   private unavailableLanguage?: string;
+  private liveWords = false;
   private loadedPanel?: Element;
   private panelObserver?: MutationObserver;
   private nextCheck = 0;
@@ -84,13 +87,18 @@ export class PlayerTrack {
       observer.disconnect();
       this.panelObserver?.disconnect();
       this.loading?.abort();
-      this.seen.clear();
+      this.readThrough.clear();
+      this.selectedAsset = undefined;
       this.track = undefined;
     }, {once:true});
   }
   get opening() { return !this.track && this.opener.pending; }
   get canOpenTranscript() { return this.canOpen && !this.track && !this.opening; }
   get current() { return this.track; }
+  // A gap after a real line is normal. A new selection must establish its
+  // own source before we can treat silence as a gap in that language.
+  noteLiveWords() { this.liveWords = true; }
+  get waitingForCC() { return !this.liveWords && !this.track && !!this.ccEnabled; }
   get unavailableCC() {
     return !this.track && this.ccEnabled ? this.unavailableLanguage : undefined;
   }
@@ -132,9 +140,17 @@ export class PlayerTrack {
         entry.name.length > 8192 || !/^https:\/\//u.test(entry.name)) return;
     if (!URL.canParse(entry.name) || !this.active || this.loginRequired) return;
     const asset = trackAsset(new URL(entry.name), this.url);
-    if (!asset || this.seen.has(entry.name) || this.seen.size >= 24) return;
-    if (asset.site === "youtube" && !this.ccEnabled) return;
-    this.seen.add(entry.name);
+    if (!asset || this.reads >= 24 || (asset.site === "youtube" && !this.ccEnabled)) return;
+    // YouTube may reuse the exact URL when the viewer switches back. Ignore
+    // our own fetch and repeated entries for the current selection. A new
+    // player request after the prior read finished can select that URL again.
+    const through = this.readThrough.get(entry.name);
+    if (through !== undefined && (asset.site !== "youtube" || this.selectedAsset === entry.name ||
+        entry.startTime <= through)) return;
+    this.readThrough.set(entry.name, Infinity);
+    this.selectedAsset = entry.name;
+    this.liveWords = false;
+    this.reads++;
     this.newest = entry.startTime;
     this.unavailableLanguage = undefined;
     this.loading?.abort();
@@ -155,6 +171,8 @@ export class PlayerTrack {
         this.refresh();
       }).catch(() => { /* Continue with the player's visible words. */ })
       .finally(() => {
+        if (this.signal.aborted) return;
+        this.readThrough.set(entry.name, performance.now());
         if (request.signal.aborted || asset.site !== "youtube" || !this.live() || !this.active ||
             !this.ccEnabled || this.track?.source === "youtube") return;
         this.unavailableLanguage = asset.language;
@@ -166,6 +184,7 @@ export class PlayerTrack {
     this.loading?.abort();
     this.opener.cancel();
     this.track = file;
+    this.selectedAsset = undefined;
     this.unavailableLanguage = undefined;
     this.panelObserver?.disconnect();
     this.loadedPanel = undefined;
@@ -176,7 +195,12 @@ export class PlayerTrack {
     if (this.track?.source === "file" || !this.live()) return;
     if (this.loginRequired) this.track = undefined;
     if (this.site !== "youtube") return;
-    if (this.ccEnabled === false) this.unavailableLanguage = undefined;
+    if (this.ccEnabled === false) {
+      if (this.selectedAsset) this.loading?.abort();
+      this.liveWords = false;
+      this.selectedAsset = undefined;
+      this.unavailableLanguage = undefined;
+    }
     if (this.track?.source === "youtube") {
       // A player rebuild can briefly remove the button. Only an explicit
       // off state retires this selected track.

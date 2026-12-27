@@ -511,6 +511,36 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await web.locator("#english").click();
   await currentCaption(dialogue[1][1]);
   await popup.locator("#caption-source").waitFor({state:"hidden"});
+  // The player can reuse its exact timed-text URL when changing languages.
+  // Deliver the preceding selection after the user already switched back.
+  const slower = asset.replace("lang=en","lang=de");
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let lateReads = 0;
+  await web.route(slower, async route => {
+    lateReads++;
+    await held;
+    await route.fulfill({json:{events:[
+      {tStartMs:0,dDurationMs:3000,segs:[{utf8:dialogue[2][0]}]},
+    ]}});
+  });
+  const initiated = web.waitForRequest(slower);
+  await web.evaluate(url => { void fetch(url).then(r => r.text()); },slower);
+  await initiated;
+  try {
+    await web.evaluate(async url => { await (await fetch(url)).text(); },chinese);
+    await choose.waitFor({state:"visible"});
+  } finally { release(); }
+  await web.waitForFunction(url => performance.getEntriesByName(url).length>0,slower);
+  await web.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  assert.equal(lateReads,1,"do not fetch an obsolete track again");
+  assert.equal(await caption.locator(".original").innerText(),"Sam");
+  await choose.click();
+  await web.locator("#english").click();
+  await currentCaption(dialogue[1][1]);
+  await popup.locator("#caption-source").waitFor({state:"hidden"});
+  await web.unroute(slower);
+  pass("watch fixture · return to a previously selected track, ignore an obsolete response");
   await click("#captions");
   await web.unroute(chinese);
   pass("watch fixture · user opens YouTube's language picker, no implicit preference change or target-track translation");
@@ -530,6 +560,17 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await choose.click();
   assert.equal((await calls()).length,beforeEmpty);
   assert.equal(await web.locator(".ytp-subtitles-button").getAttribute("aria-pressed"),"true");
+  await web.locator("#english").click();
+  await currentCaption(dialogue[1][1]);
+  await hint.waitFor({state:"hidden"});
+  // A newly chosen empty language needs a fresh warning, even after a
+  // successful earlier translation. No unseen cue should be submitted.
+  const beforeReturn = (await calls()).length;
+  await web.evaluate(async url => { await (await fetch(url)).text(); },chinese);
+  await eventually(async () => !!await hint.count() && /未读到中文字幕/.test(await hint.textContent() ?? ""), "empty language after a successful selection");
+  assert(!await caption.isVisible());
+  assert.equal((await calls()).length,beforeReturn);
+  await choose.click();
   await web.locator("#english").click();
   await currentCaption(dialogue[1][1]);
   await hint.waitFor({state:"hidden"});
@@ -554,6 +595,10 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   },dialogue[0][0]);
   await currentCaption(dialogue[0][1]);
   await hint.waitFor({state:"hidden"});
+  await web.locator(".ytp-caption-segment").evaluate(el => el.remove());
+  await caption.waitFor({state:"hidden"});
+  await delay(900); // Include a regular inspection while the speaker is silent.
+  assert(!await hint.isVisible(),"no empty-language warning between live lines");
   await click("#captions");
   await web.unroute(chinese);
   await web.unroute(asset);

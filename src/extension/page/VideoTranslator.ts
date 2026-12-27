@@ -100,8 +100,8 @@ export class VideoTranslator {
   // The minimal watch player can leave CC visibly on even when the
   // selected language returned no data. Don't prompt during normal pauses.
   private emptyCC() {
-    return this.ccEnabled === true && !this.current && !this.timeline && !this.native.track?.cues?.length &&
-      !this.state.encountered && !this.media?.opening && !this.media?.canOpenTranscript &&
+    return !!this.media?.waitingForCC && !this.current && !this.native.track?.cues?.length &&
+      !this.media.opening && !this.media.canOpenTranscript &&
       !!this.video && !this.video.seeking && !this.video.ended && this.video.readyState >= 2 &&
       performance.now() - this.waitingSince >= 2500;
   }
@@ -321,6 +321,7 @@ export class VideoTranslator {
       return;
     }
     this.state.state = "active";
+    if (line.native && !this.timeline) this.media.noteLiveWords();
     if (line.text === this.current?.text && line.start === this.current.start) {
       this.current.element = line.element;
       if (this.sourceWarning()) this.suggestSource(video);
