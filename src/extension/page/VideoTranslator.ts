@@ -221,7 +221,7 @@ export class VideoTranslator {
       this.targetTrack = this.chineseTrack;
       this.layer.clearHint(true);
       this.resetLine();
-      this.buffer.clear();
+      this.buffer.changeTrack(this.timeline);
       this.lookahead.reset();
     }
     // Use the media clock to wake near a known cue boundary. DOM changes

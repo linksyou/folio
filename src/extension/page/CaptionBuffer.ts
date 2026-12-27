@@ -1,5 +1,6 @@
 import type { TranslationContext } from "../../shared/translation-context.js";
 import type { ReadingSession } from "../reading-channel.js";
+import type { CaptionTimeline } from "./caption-timeline.js";
 
 type Source = { text: string; start?: number };
 export type TimedCaption = { text: string; start: number };
@@ -25,23 +26,37 @@ interface Forecast {
 /** Session memory only. Partial translations may be painted for the current
  * cue, but never become cache hits before the native host confirms them. */
 export class CaptionBuffer {
-  private readonly ready = new Map<string, string>();
+  private readonly ready = new Map<string, { text: string; context?: string }>();
+  private youtube?: CaptionTimeline;
   private active?: Forecast;
   private live?: { source: Source; text: string };
   private readonly missed = new Set<string>();
 
   shouldForecast(cue: TimedCaption) {
     const id = key(cue);
-    return !this.missed.has(id) && !this.ready.has(id);
+    return !this.missed.has(id) && this.get(cue) === undefined;
   }
 
   constructor(private readonly session: Pick<ReadingSession, "translate">) {}
+
+  // Within one watch session the same confirmed cue can reappear after a
+  // language change. In addition to the start and text, match its end,
+  // language and the two preceding lines used for dialogue context.
+  private context(source: Source) {
+    if (!this.youtube || source.start === undefined) return;
+    const {cues, language} = this.youtube;
+    const i = this.youtube.next(source.start) - 1;
+    const cue = cues[i];
+    if (cue?.start !== source.start || cue.text !== source.text) return;
+    return JSON.stringify([language, cue.end, cues[i-2]?.text, cues[i-1]?.text]);
+  }
 
   pending(source: Source) { return this.active?.drafts.has(key(source)) ?? false; }
   get busy() { return !!this.active; }
   get(source: Source) {
     if (source.start === undefined) return this.live?.source === source ? this.live.text : undefined;
-    return this.ready.get(key(source));
+    const item = this.ready.get(key(source));
+    return item && item.context === this.context(source) ? item.text : undefined;
   }
 
   remember(source: Source, text: string) {
@@ -51,18 +66,27 @@ export class CaptionBuffer {
     }
     const id = key(source);
     this.missed.delete(id);
-    this.ready.set(id, text);
+    this.ready.set(id, {text, context:this.context(source)});
     if (this.ready.size > 160) this.ready.delete(this.ready.keys().next().value!);
   }
   cancel() {
     this.active?.controller.abort();
     this.active = undefined;
   }
-  clear() {
+  changeTrack(track?: CaptionTimeline) {
     this.cancel();
     this.live = undefined;
-    this.ready.clear();
     this.missed.clear();
+    this.youtube = track?.source === "youtube" && track.language ? track : undefined;
+    // A switch passes through a short interval with no timeline. Only keep
+    // completed YouTube entries, never a native line, draft or sidecar.
+    for (const [id, item] of this.ready) {
+      if (!item.context || (track && !this.youtube)) this.ready.delete(id);
+    }
+  }
+  clear() {
+    this.ready.clear();
+    this.changeTrack();
   }
 
   prefetch(upcoming: readonly TimedCaption[], context?: TranslationContext, seeking = false) {

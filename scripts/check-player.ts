@@ -511,6 +511,7 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await web.locator("#english").click();
   await currentCaption(dialogue[1][1]);
   await popup.locator("#caption-source").waitFor({state:"hidden"});
+  const callsOnEnglish = (await calls()).length;
   // The player can reuse its exact timed-text URL when changing languages.
   // Deliver the preceding selection after the user already switched back.
   const slower = asset.replace("lang=en","lang=de");
@@ -539,6 +540,7 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await web.locator("#english").click();
   await currentCaption(dialogue[1][1]);
   await popup.locator("#caption-source").waitFor({state:"hidden"});
+  assert.equal((await calls()).length,callsOnEnglish,"switching back must reuse the completed English line");
   await web.unroute(slower);
   pass("watch fixture · return to a previously selected track, ignore an obsolete response");
   await click("#captions");
@@ -574,6 +576,7 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await web.locator("#english").click();
   await currentCaption(dialogue[1][1]);
   await hint.waitFor({state:"hidden"});
+  assert.equal((await calls()).length,beforeReturn,"switching past an empty language keeps the original result");
   await click("#captions");
   await web.unroute(asset);
   pass("watch fixture · CC already on with empty subtitles and no public transcript, change language and continue");

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { CaptionTimeline } from "../src/extension/page/caption-timeline.js";
 import { CaptionBuffer } from "../src/extension/page/CaptionBuffer.js";
 import type { Translation } from "../src/shared/protocol.js";
 
@@ -24,6 +25,54 @@ function forecast() {
   buffer.prefetch(["Wait.", "Let's go."].map(timed));
   return { buffer, finish, send, fail, cancelled, calls: () => calls };
 }
+
+test("switching back reuses only a completed YouTube cue with matching language, timing and context", () => {
+  const buffer = new CaptionBuffer({translate:async () => assert.fail("unexpected request")});
+  const line = {start: 5, end: 6, text: "Only this one."};
+  const track = (first = "Which?", second = "This?", language = "en", end = 6) =>
+    new CaptionTimeline("youtube", [
+      {start: 0, end: 1, text: first},
+      {start: 1, end: 3, text: second},
+      {...line, end},
+    ],language);
+  buffer.changeTrack(track());
+  buffer.remember(line,"只有这个。");
+  buffer.changeTrack();
+  assert.equal(buffer.get(line),undefined);
+  for (const altered of [track("When?"),track(undefined, "Then?"),track(undefined,undefined,"fr"),track(undefined,undefined,"en",7)]) {
+    buffer.changeTrack(altered);
+    assert.equal(buffer.get(line),undefined);
+    assert(buffer.shouldForecast(line));
+  }
+  buffer.changeTrack(track());
+  assert.equal(buffer.get(line),"只有这个。");
+  assert.equal(buffer.get({...line,text:"Some other words."}),undefined);
+  assert(!buffer.shouldForecast(line));
+  buffer.clear();
+  buffer.changeTrack(track());
+  assert.equal(buffer.get(line),undefined);
+});
+
+test("a new caption source cannot inherit a live draft, an unfinished batch or a file translation", async () => {
+  const { buffer, send, finish, cancelled } = forecast();
+  const cue = {...timed("Wait."), end:2};
+  const track = new CaptionTimeline("youtube", [cue], "en");
+  const live = {text:"Wait."};
+  send([{id:"1",text:"等"}]);
+  buffer.remember(live,"等一下");
+  buffer.changeTrack(track);
+  assert(cancelled.aborted);
+  finish([{id:"1",text:"等待。"}]);
+  await Promise.resolve();
+  assert.equal(buffer.get(cue),undefined);
+  assert.equal(buffer.get(live),undefined);
+  buffer.remember(cue,"等等。");
+  buffer.changeTrack(new CaptionTimeline("file",[cue]));
+  assert.equal(buffer.get(cue),undefined);
+  buffer.remember(cue,"请等等。");
+  buffer.changeTrack(track);
+  assert.equal(buffer.get(cue),undefined);
+});
 
 test("playback joins an in-flight subtitle, replays its draft once and waits for validation", async () => {
   const { buffer, finish, send, calls } = forecast();
