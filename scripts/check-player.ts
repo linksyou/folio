@@ -471,7 +471,7 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
     {tStartMs:0,dDurationMs:3000,segs:[{utf8:"Sam"}]},
     {tStartMs:3000,dDurationMs:3000,segs:[{utf8:dialogue[2][0]}]},
   ]}}));
-  await watch(false, false, false, async () => {
+  const withLanguageMenu = async () => {
     await web.evaluate(async url => {
       const player = document.querySelector(".html5-video-player")!;
       player.insertAdjacentHTML("beforeend", `
@@ -494,7 +494,8 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
       en.onclick = () => { settings.click(); void fetch(url.replace("lang=zh-Hans", "lang=en")); };
       await (await fetch(url)).text();
     }, chinese);
-  });
+  };
+  await watch(false, false, false, withLanguageMenu);
   const choose = hint.getByRole("button",{name:"选原文"});
   await choose.waitFor({state:"visible"});
   await popup.locator("#caption-source").waitFor({state:"visible"});
@@ -511,9 +512,52 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await currentCaption(dialogue[1][1]);
   await popup.locator("#caption-source").waitFor({state:"hidden"});
   await click("#captions");
-  await web.unroute(asset);
   await web.unroute(chinese);
   pass("watch fixture · user opens YouTube's language picker, no implicit preference change or target-track translation");
+
+  // A minimal watch player can report CC as pressed, but return a zero-byte
+  // track and offer no transcript at all. Let the viewer pick a usable one.
+  const beforeEmpty = (await calls()).length;
+  await web.route(chinese, route => route.fulfill({body:"",contentType:"application/json"}));
+  const playerOnly = async () => {
+    await web.locator("ytd-watch-metadata").evaluate(el => el.remove());
+    await withLanguageMenu();
+  };
+  await watch(false, false, false, playerOnly);
+  await hint.waitFor({state:"visible"});
+  assert.doesNotMatch(await hint.innerText(), /打开播放器字幕/);
+  await popup.locator("#caption-source").waitFor({state:"visible"});
+  await choose.click();
+  assert.equal((await calls()).length,beforeEmpty);
+  assert.equal(await web.locator(".ytp-subtitles-button").getAttribute("aria-pressed"),"true");
+  await web.locator("#english").click();
+  await currentCaption(dialogue[1][1]);
+  await hint.waitFor({state:"hidden"});
+  await click("#captions");
+  await web.unroute(asset);
+  pass("watch fixture · CC already on with empty subtitles and no public transcript, change language and continue");
+
+  const beforeBothEmpty = (await calls()).length;
+  await web.route(asset,route => route.fulfill({body:"",contentType:"application/json"}));
+  await watch(false, false, false, playerOnly);
+  await choose.waitFor({state:"visible"});
+  assert.match(await hint.innerText(),/未读到中文字幕/);
+  await choose.click();
+  await web.locator("#english").click();
+  await eventually(async () => /未读到英语字幕.*SRT/.test(await hint.textContent() ?? ""), "explain second empty selection");
+  assert.equal((await calls()).length,beforeBothEmpty);
+  await web.evaluate(text => {
+    const line = document.createElement("span");
+    line.className = "ytp-caption-segment";
+    line.textContent = text;
+    document.querySelector("video")!.after(line);
+  },dialogue[0][0]);
+  await currentCaption(dialogue[0][1]);
+  await hint.waitFor({state:"hidden"});
+  await click("#captions");
+  await web.unroute(chinese);
+  await web.unroute(asset);
+  pass("watch fixture · two empty selections use no model quota, late native captions recover");
 
   // The player may deliver an empty CC response while the public transcript
   // remains readable. This language picker belongs to the panel, not CC.

@@ -1,11 +1,18 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
-import {chineseSource, sameTrackLanguage} from "../src/extension/page/youtube-language.js";
+import {chineseSource, sameTrackLanguage, unavailableCaption} from "../src/extension/page/youtube-language.js";
 import {CaptionTimeline, jsonTimeline, localTimeline, phrases, trackLimit} from "../src/extension/page/caption-timeline.js";
 import {segments,transcriptTimeline} from "../src/extension/page/transcript.js";
 import {watchLink} from "../src/extension/video-resume.js";
 import {sameVideoPage,trackAsset} from "../src/extension/page/player-track.js";
+
+test("YouTube · explain empty responses without echoing raw track parameters", () => {
+  assert.equal(unavailableCaption(), "还没读到字幕");
+  assert.equal(unavailableCaption("en-US"), "未读到英语字幕");
+  assert.equal(unavailableCaption("zh-Hans"), "未读到中文字幕");
+  assert.equal(unavailableCaption("bad.value"), "未读到所选字幕");
+});
 
 test("YouTube · reconcile late and early captions only with their own timed words", () => {
   const cues = [

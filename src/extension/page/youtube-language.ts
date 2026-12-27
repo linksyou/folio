@@ -24,6 +24,15 @@ export function chineseSource(track: CaptionTimeline | undefined, target: Target
     (isAlreadyTargetLanguage(sample, "zh-CN") || isAlreadyTargetLanguage(sample, "zh-TW"));
 }
 
+const names = new Intl.DisplayNames("zh-CN", {type:"language", fallback:"none"});
+
+export function unavailableCaption(language?: string) {
+  if (!language) return "还没读到字幕";
+  const code = language.split("-")[0];
+  const label = /^[A-Za-z]{2,3}$/u.test(code) ? names.of(code) : undefined;
+  return "未读到" + (label || "所选") + "字幕";
+}
+
 const subtitles = /^(?:字幕|字幕语言|字幕語言|subtitles(?:\/cc)?|captions|closed captions|자막|sous-titres|untertitel|subtítulos|legendas|sottotitoli|субтитры)(?:\s*\(\d+\))?$/iu;
 const transcriptSettings = /^(?:转写设置|转录设置|文字稿設定|轉錄稿設定|transcript settings)$/iu;
 

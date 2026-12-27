@@ -11,7 +11,7 @@ import { isAlreadyTargetLanguage } from "./language.js";
 import { LANGUAGES, type TargetLanguage } from "../../shared/languages.js";
 import { NativeCaptions, pickVideo } from "./native-captions.js";
 import { PlaybackRecovery, clock } from "./PlaybackRecovery.js";
-import { chineseSource, hasLanguageMenu, openLanguageMenu, sameTrackLanguage } from "./youtube-language.js";
+import { chineseSource, hasLanguageMenu, openLanguageMenu, sameTrackLanguage, unavailableCaption } from "./youtube-language.js";
 import { PlayerTrack, playerSite, sameVideoPage } from "./player-track.js";
 import type { CaptionTimeline, Cue } from "./caption-timeline.js";
 
@@ -97,8 +97,17 @@ export class VideoTranslator {
         !this.current?.native && !document.hidden) return "未读到所选字幕，仍显示中文文稿";
   }
 
+  // The minimal watch player can leave CC visibly on even when the
+  // selected language returned no data. Don't prompt during normal pauses.
+  private emptyCC() {
+    return this.ccEnabled === true && !this.current && !this.timeline && !this.native.track?.cues?.length &&
+      !this.state.encountered && !this.media?.opening && !this.media?.canOpenTranscript &&
+      !!this.video && !this.video.seeking && !this.video.ended && this.video.readyState >= 2 &&
+      performance.now() - this.waitingSince >= 2500;
+  }
+
   private canChooseSource() {
-    return this.targetTrack && !this.stopped && !document.hidden && !!this.video &&
+    return (this.targetTrack || this.emptyCC()) && !this.stopped && !document.hidden && !!this.video &&
       !!this.media?.active && sameVideoPage(this.url, location.href) &&
       hasLanguageMenu(this.video, this.timeline?.source === "transcript");
   }
@@ -301,7 +310,9 @@ export class VideoTranslator {
       this.state.message = hasSource ? "等待对白" :
         this.media.loginRequired ? "请登录 B 站并打开字幕" :
         this.media.opening ? "正在读取文稿…" :
-        this.media.canOpenTranscript ? "可用视频文稿" : "请在播放器中打开字幕";
+        this.media.canOpenTranscript ? "可用视频文稿" :
+        this.emptyCC() ? unavailableCaption(this.media.unavailableCC) :
+        this.ccEnabled ? "等待对白" : "请在播放器中打开字幕";
       if (video.seeking || video.ended) this.layer.clearHint();
       else {
         if (!video.paused && this.timeline) this.prefetch(video);
@@ -395,8 +406,14 @@ export class VideoTranslator {
     if (this.media?.opening) return this.layer.clearHint();
     if (performance.now() - this.waitingSince < 2500) return;
     if (this.media?.loginRequired) this.layer.hint(video, "请登录 B 站开启字幕，或在 Folio 载入 SRT / VTT");
-    else if (this.media?.canOpenTranscript) this.layer.hint(video, "在 Folio 点「使用文稿」，或打开播放器字幕");
-    else if (!this.triedTranscript) this.layer.hint(video, "请打开播放器字幕，或在 Folio 载入 SRT / VTT");
+    else if (this.media?.canOpenTranscript) {
+      this.layer.hint(video, this.ccEnabled ? "在 Folio 点「使用文稿」" : "在 Folio 点「使用文稿」，或打开播放器字幕");
+    } else if (this.emptyCC()) {
+      const choose = this.canChooseSource();
+      const message = unavailableCaption(this.media?.unavailableCC);
+      const help = !choose || this.media?.unavailableCC ? "，可在 Folio 载入 SRT / VTT" : "";
+      this.layer.hint(video, message + help, choose ? () => this.chooseSource() : undefined);
+    } else if (!this.ccEnabled && !this.triedTranscript) this.layer.hint(video, "请打开播放器字幕，或在 Folio 载入 SRT / VTT");
   }
 
   private isCurrent(video: HTMLVideoElement, line: Line) {

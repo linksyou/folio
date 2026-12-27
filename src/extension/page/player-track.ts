@@ -91,6 +91,9 @@ export class PlayerTrack {
   get opening() { return !this.track && this.opener.pending; }
   get canOpenTranscript() { return this.canOpen && !this.track && !this.opening; }
   get current() { return this.track; }
+  get unavailableCC() {
+    return !this.track && this.ccEnabled ? this.unavailableLanguage : undefined;
+  }
   get missingForeignTrack() {
     return this.track?.source === "transcript" && !!this.ccEnabled && !!this.unavailableLanguage &&
       !/^zh(?:-|$)/iu.test(this.unavailableLanguage);
