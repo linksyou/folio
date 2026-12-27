@@ -9,6 +9,10 @@ const maxCues = 12_000;
 function clean(text: string) {
   return cueText(text).replace(/[\p{Z}\n\r\t]+/gu," ").trim();
 }
+function words(text: string) {
+  return text.trim().replace(/\s+/gu," ").toLowerCase();
+}
+
 function valid(cue: Cue) {
   return Number.isFinite(cue.start) && Number.isFinite(cue.end) && cue.end > cue.start &&
     cue.start >= 0 && cue.end <= 604800 && cue.text.length > 0 && cue.text.length <= 4000;
@@ -33,6 +37,29 @@ export class CaptionTimeline {
   at(time: number) {
     const cue = this.cues[this.next(time) - 1];
     return cue?.end > time ? cue : undefined;
+  }
+
+  /** YouTube's on-screen CC and its media timestamps can change on
+   * different frames. Keep a matching cue's own cache key until the
+   * visible words change. A real language or track conflict stays live. */
+  forPlayer(time: number, visible?: string, current?: { start?: number }) {
+    if (!visible || this.source === "file") return this.at(time);
+    const i = this.next(time);
+    const last = this.cues[i - 1];
+    const active = last?.end > time ? last : undefined;
+    const text = words(visible);
+    const expected = active && words(active.text);
+    if (expected === text) return active;
+    if (this.source === "youtube") {
+      const previous = active ? this.cues[i - 2] : last;
+      const next = this.cues[i];
+      // Never search the whole track for a repeated phrase. A seek clears
+      // current, and ongoing playback can retain only the adjacent line.
+      if (previous && (current?.start === previous.start || time - previous.end <= 1) &&
+          words(previous.text) === text) return previous;
+      if (next && next.start - time <= 1 && words(next.text) === text) return next;
+    }
+    return expected && (expected.includes(text) || text.includes(expected)) ? active : undefined;
   }
 }
 

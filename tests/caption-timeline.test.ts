@@ -7,6 +7,26 @@ import {segments,transcriptTimeline} from "../src/extension/page/transcript.js";
 import {watchLink} from "../src/extension/video-resume.js";
 import {sameVideoPage,trackAsset} from "../src/extension/page/player-track.js";
 
+test("YouTube · reconcile late and early captions only with their own timed words", () => {
+  const cues = [
+    {start:0,end:3,text:"The first line."},
+    {start:3,end:6,text:"The next line."},
+    {start:6,end:8,text:"The first line."},
+    {start:10,end:12,text:"Part of the last line."},
+  ];
+  const track = new CaptionTimeline("youtube",cues);
+  assert.equal(track.forPlayer(2.95,"The next line."),cues[1]);
+  assert.equal(track.forPlayer(3.65,"The first\nline."),cues[0]);
+  assert.equal(track.forPlayer(4.85,"The first line.",cues[0]),cues[0]);
+  assert.equal(track.forPlayer(6.1,"The first line.",cues[0]),cues[2]);
+  assert.equal(track.forPlayer(8.4,"The first line."),cues[2]);
+  assert.equal(track.forPlayer(11,"The first line."),undefined);
+  assert.equal(track.forPlayer(11,"Different track"),undefined);
+  assert.equal(track.forPlayer(11,"last line."),cues[3]);
+  assert.equal(track.forPlayer(12.5),undefined);
+  assert.equal(new CaptionTimeline("file",cues).forPlayer(2,"Different track"),cues[0]);
+});
+
 test("YouTube · explicit track language covers short names without merging the two Chinese scripts", () => {
   const timed = [{start:0, end:1, text:"Sam"}];
   const track = (lang: string) => new CaptionTimeline("youtube", timed, lang);

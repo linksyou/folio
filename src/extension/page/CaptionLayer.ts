@@ -135,7 +135,9 @@ export class CaptionLayer {
   setBilingual(value: boolean, video?: HTMLVideoElement, line?: Line) {
     this.bilingual = value;
     this.controls.sync(this.style,value);
-    if (!video || !line) return;
+    if (video && line) this.repaint(video, line);
+  }
+  repaint(video: HTMLVideoElement, line: Line) {
     this.show(video, line, this.translation.textContent ?? "");
   }
   // A closed popup must not leave the viewer guessing through a silent intro.

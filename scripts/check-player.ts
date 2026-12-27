@@ -406,6 +406,37 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   assert(!(await calls()).slice(beforeLoad).includes(dialogue[1][0]));
   assert.equal(await web.locator("#view").getAttribute("data-clicks"),null);
   pass("watch fixture · wait for first playable frame on a time link");
+  // The player sometimes keeps showing English well past the timed boundary.
+  // The overlay must neither go blank nor submit the same words as a live cue.
+  await seek(2.3);
+  await currentCaption(dialogue[1][1]);
+  const countBeforeSwap = (await calls()).length;
+  await web.evaluate(text => {
+    const line = document.createElement("span");
+    line.className = "ytp-caption-segment";
+    line.textContent = text;
+    document.querySelector("video")!.after(line);
+  }, dialogue[1][0]);
+  await eventually(async () => !await caption.locator(".original").innerText(), "native original should replace ours");
+  await caption.locator(".translation").evaluate(node => {
+    const expected = node.textContent;
+    const observer = new MutationObserver(() => {
+      if (node.textContent !== expected) node.setAttribute("data-changed","true");
+    });
+    observer.observe(node, { childList: true, characterData: true, subtree: true });
+  });
+  await web.evaluate(() => document.querySelector("video")!.play());
+  await web.waitForFunction(() => document.querySelector("video")!.currentTime > 3.45);
+  await web.evaluate(() => document.querySelector("video")!.pause());
+  await delay(120);
+  assert.equal(await caption.locator(".translation").getAttribute("data-changed"),null,"Chinese blinked while native words were unchanged");
+  assert.equal((await calls()).length,countBeforeSwap,"late DOM must not trigger live translation");
+  await web.locator(".ytp-caption-segment").evaluate((n,text) => n.textContent = text,dialogue[2][0]);
+  await currentCaption(dialogue[2][1]);
+  await web.locator(".ytp-caption-segment").evaluate(n => n.remove());
+  await eventually(async () => (await caption.locator(".original").innerText()) === dialogue[2][0], "restore original with the same translation");
+  await currentCaption(dialogue[2][1]);
+  pass("watch fixture · late native words keep their warmed translation across cue boundaries");
   await web.locator(".ytp-subtitles-button").evaluate(button => button.ariaPressed = "false");
   await currentCaption(dialogue[0][1]);
   assert.equal(await web.locator("#view").getAttribute("data-clicks"),"1");

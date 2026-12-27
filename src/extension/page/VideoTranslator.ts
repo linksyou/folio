@@ -228,15 +228,8 @@ export class VideoTranslator {
   private read(video: HTMLVideoElement): Line | undefined {
     if (!video.isConnected || video.seeking || video.ended || this.media?.active === false) return;
     const visible = playerSubtitle(video);
-    const cue = this.timeline?.at(video.currentTime);
-    if (cue) {
-      // An old or different-language asset may be present after navigation.
-      // Prefer the player's live words to a conflicting prediction.
-      const text = visible?.text.toLowerCase().trim();
-      if (text && this.timeline?.source !== "file" && !cue.text.toLowerCase().includes(text) &&
-          !text.includes(cue.text.toLowerCase())) return visible;
-      return {text:cue.text, start:cue.start, native:!!visible, element:visible?.element};
-    }
+    const cue = this.timeline?.forPlayer(video.currentTime, visible?.text, this.current);
+    if (cue) return {text:cue.text, start:cue.start, native:!!visible, element:visible?.element};
     if (this.timeline?.source === "file") return;
     return visible ?? this.native.read(video);
   }
@@ -317,10 +310,13 @@ export class VideoTranslator {
       return;
     }
     this.state.state = "active";
-    if (line.text === this.current?.text && line.start === this.current.start && line.native === this.current.native) {
+    if (line.text === this.current?.text && line.start === this.current.start) {
       this.current.element = line.element;
       if (this.sourceWarning()) this.suggestSource(video);
-      this.reposition();
+      if (this.current.native !== line.native) {
+        this.current.native = line.native;
+        this.layer.repaint(video, this.current);
+      } else this.reposition();
       if (!video.paused && line.start !== undefined) this.prefetch(video);
       return;
     }
