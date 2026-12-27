@@ -5,7 +5,8 @@ import { PROTOCOL_VERSION, type CaptionFile, type HostStatus, type TextBlock, ty
 import { independentMath } from "../shared/protected-text.js";
 import { validateBlocks } from "../shared/validation.js";
 import type { ModelConnection } from "./model-connection.js";
-import { QUICK_PORT, FILE_PORT, type ReadingReply, type ReadingRequest } from "./reading-channel.js";
+import { QUICK_PORT, FILE_PORT, VIDEO_RESUME, type ReadingReply, type ReadingRequest } from "./reading-channel.js";
+import { forgetRetry, retryVideo } from "./video-resume.js";
 import { cacheEnabled } from "./cache-settings.js";
 import { siteForUrl, siteStatus } from "./site-rules.js";
 
@@ -63,6 +64,12 @@ function connect(port: chrome.runtime.Port, connection: Pick<ModelConnection, "r
   port.onDisconnect.addListener(stop);
   port.onMessage.addListener(async (message: ReadingRequest) => {
     if (closed) return;
+    if (message?.type === "video.retry") {
+      if (kind === "subtitle" && settingsRevision && port.sender) {
+        await retryVideo(port.sender, message.seconds, () => !closed).catch(() => {});
+      }
+      return;
+    }
     const id = message?.id;
     if (!settingsRevision || typeof id !== "string" || !/^\d{1,12}$/.test(id)) return;
     if (message.type === "cancel") {
@@ -127,6 +134,23 @@ export function installReadingChannels(connection: Pick<ModelConnection, "reques
         }).catch(() => port.disconnect());
         return;
       }
+      // On a cold worker, verify the original user-started session in its
+      // own top-level document before opening a fresh subtitle channel.
+      if (port.name.startsWith(VIDEO_RESUME) && from.documentLifecycle !== "prerender" &&
+          siteForUrl(from.url) && siteForUrl(from.url)?.origin === siteForUrl(from.tab.url)?.origin) {
+        let alive = true;
+        port.onDisconnect.addListener(() => { alive = false; });
+        const challenge = {type:"video.command", action:"resume", name:port.name.slice(VIDEO_RESUME.length)};
+        void Promise.all([
+          chrome.tabs.sendMessage(from.tab.id, challenge, {documentId:from.documentId}),
+          siteStatus(from.url),
+        ]).then(([permitted,site]) => {
+          if (!alive) return;
+          if (permitted === true && !site.blocked) connect(port, connection, "subtitle");
+          else port.disconnect();
+        }).catch(() => port.disconnect());
+        return;
+      }
       const grant = grants.get(port.name);
       if (grant && grant.tabId === from.tab.id && grant.documentId === from.documentId &&
           siteForUrl(from.url) && siteForUrl(from.url)?.origin === siteForUrl(from.tab.url)?.origin) {
@@ -142,12 +166,13 @@ export async function videoAction(action: "start" | "stop" | "status" | "transcr
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined || !siteForUrl(tab.url)) throw new AppError("PAGE_UNAVAILABLE", "请在视频网页中使用。");
   const tabId = tab.id;
+  if (action === "stop" || action === "start") forgetRetry(tabId);
   if (action === "status" || action === "stop") {
     const video = await chrome.tabs.sendMessage(tabId, { type: "video.command", action }, { frameId: 0 }).catch(() => undefined);
     return video ?? { state: "off" };
   }
-  if ((await siteStatus(tab.url)).blocked) throw new AppError("PERMISSION_REQUIRED", "此网站已设为永不翻译。");
   if (action === "attach" || action === "detach" || action === "transcript") {
+    if ((await siteStatus(tab.url)).blocked) throw new AppError("PERMISSION_REQUIRED", "此网站已设为永不翻译。");
     if (action === "attach" && (!file || file.url !== tab.url || file.tabId !== tabId ||
         (file.format !== "srt" && file.format !== "vtt") || typeof file.text !== "string" || file.text.length > 2_000_000)) {
       throw new AppError("INVALID_REQUEST", "页面已变化或字幕无效。");
@@ -156,12 +181,19 @@ export async function videoAction(action: "start" | "stop" | "status" | "transcr
       ...(file && {format:file.format, text:file.text}) }, { frameId:0 });
   }
   if (action !== "start") throw new AppError("INVALID_REQUEST", "无法识别此操作。");
+  return startVideo(tab);
+}
+
+export async function startVideo(tab: chrome.tabs.Tab, oldDocument?: string) {
+  const tabId = tab.id;
+  if (tabId === undefined || !siteForUrl(tab.url)) throw new AppError("PAGE_UNAVAILABLE", "请在视频网页中使用。");
+  if ((await siteStatus(tab.url)).blocked) throw new AppError("PERMISSION_REQUIRED", "此网站已设为永不翻译。");
   const [script] = await chrome.scripting.executeScript({ target: { tabId }, files: ["captions.js"] });
   const documentId = script?.documentId;
-  if (!documentId) throw new AppError("PAGE_UNAVAILABLE", "页面已变化。");
+  if (!documentId || documentId === oldDocument) throw new AppError("PAGE_UNAVAILABLE", "页面已变化。");
   const name = crypto.randomUUID();
   grants.set(name, { tabId, documentId });
   try {
-    return await chrome.tabs.sendMessage(tabId, { type: "video.command", action, name, url: tab.url }, { documentId });
+    return await chrome.tabs.sendMessage(tabId, { type: "video.command", action:"start", name, url: tab.url }, { documentId });
   } finally { grants.delete(name); }
 }

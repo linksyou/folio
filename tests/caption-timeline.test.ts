@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
 import {jsonTimeline, localTimeline, phrases, trackLimit} from "../src/extension/page/caption-timeline.js";
 import {segments,transcriptTimeline} from "../src/extension/page/transcript.js";
+import {watchLink} from "../src/extension/video-resume.js";
 import {sameVideoPage,trackAsset} from "../src/extension/page/player-track.js";
 
 test("video identity · allow time links, stop on another video, episode, origin or unknown page", () => {
@@ -76,6 +77,43 @@ test("Transcript · excludes clocks, labels and chapter copy, divides only a lon
   assert.equal(t.at(38)?.text,"Good night.");
   assert.equal(t.at(54),undefined);
   page.window.close();
+});
+
+test("Transcript · long text stays balanced with no sub-second orphan", () => {
+  const lines = [
+    { start:1, text:"We are going to walk back to the old lighthouse now, while we still have some daylight on our side." },
+    { start:9, text:"向着山的方向走上一段距离，穿过路旁的树林之后，再过一座桥就能看到远处灯塔的影子了。" },
+    { start:16, text:"This is the last sentence." },
+  ];
+  const track = transcriptTimeline(lines,20)!;
+  for (const [i,line] of lines.entries()) {
+    const group = track.cues.filter(c => c.start >= line.start && c.start < (lines[i+1]?.start ?? 20));
+    assert.equal(group[0].start,line.start);
+    assert.equal(group.map(c=>c.text).join("").replaceAll(" ",""),line.text.replaceAll(" ",""));
+    assert(group.every(c => c.end - c.start >= 1.799));
+    if (i < 2) assert.equal(group.length,2);
+  }
+});
+
+test("Transcript · malformed public time labels and duplicate rows cannot break the player", () => {
+  const dom = new JSDOM(["380:00:00", "8:72","0:02","0:02","0:02"].map((label,i) =>
+    '<ytd-transcript-segment-renderer><b class="segment-timestamp">'+label+'</b><span class="segment-text">'+String(i).repeat(1800)+'</span></ytd-transcript-segment-renderer>').join(""));
+  const result = segments(dom.window.document.body);
+  assert.equal(result.length,1);
+  assert.equal(result[0].start,2);
+  assert(result[0].text.length<=4000);
+  assert(transcriptTimeline(result,5));
+  dom.window.close();
+});
+
+test("Retry · public time link stays on the current YouTube video", () => {
+  const url = "https://www.youtube.com/watch?v=abc-123&list=foo";
+  assert.equal(watchLink(url+"&t=22&start=2#comments",76)?.href,url+"&t=76s");
+  for (const t of [-1,NaN,1.25,Infinity,604801]) assert(!watchLink(url,t));
+  for (const link of [url+"&v=other","https://example.org/watch?v=abc", "http://www.youtube.com/watch?v=abc",
+    "https://www.youtube.com:8300/watch?v=abc", "https://www.youtube.com/watch?v=", "https://www.youtube.com/",
+    "https://user@youtube.com/watch?v=abc", "https://www.youtube.com.example.com/watch?v=abc"])
+    assert(!watchLink(link,12));
 });
 
 test("local sidecar · only timed text, no name or cue settings", () => {

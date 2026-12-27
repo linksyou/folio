@@ -324,10 +324,10 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   pass("player layouts · missing track, YouTube and Bilibili DOM fixtures, interim words, SPA navigation");
 
   // Fully intercepted watch page, no YouTube network or user profile.
-  const watch = async (occupied = false) => {
+  const watch = async (occupied = false, rail = false, ignoreFirst = false, prepare?: () => Promise<void>) => {
     await web.goto("https://www.youtube.com/watch?v=fixture");
     await web.waitForFunction(() => document.querySelector("video")!.readyState >= 2);
-    await web.evaluate(({occupied, first}) => {
+    await web.evaluate(({occupied, first, rail, ignoreFirst}) => {
       const watch = document.createElement("ytd-watch-flexy");
       watch.setAttribute("video-id", "fixture");
       const player = document.querySelector(".html5-video-player")!;
@@ -340,19 +340,126 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
       watch.append(metadata);
       const button = metadata.querySelector<HTMLButtonElement>("#view")!;
       metadata.querySelector<HTMLButtonElement>("#expand")!.onclick = () => { button.parentElement!.hidden = false; };
+      if (rail) {
+        const menu = document.createElement("div");
+        menu.id = "fixed-side-menu";
+        menu.innerHTML = '<yt-side-rail-view-model><button id="different">Comments</button><button aria-label="Description, keyboard shortcut" id="rail">Description</button></yt-side-rail-view-model>';
+        const details = document.createElement("ytd-engagement-panel-section-list-renderer");
+        details.setAttribute("target-id","engagement-panel-structured-description");
+        details.append(button.parentElement!);
+        details.hidden = true;
+        watch.append(menu,details);
+        metadata.remove();
+        menu.querySelector<HTMLButtonElement>("#different")!.onclick = () => { throw Error("wrong side action"); };
+        menu.querySelector<HTMLButtonElement>("#rail")!.onclick = () => {
+          if (!details.hidden) throw Error("toggled twice");
+          details.hidden = false;
+          details.setAttribute("visibility","ENGAGEMENT_PANEL_VISIBILITY_EXPANDED");
+          setTimeout(() => {button.parentElement!.hidden = false;},300);
+        };
+      }
       const panel = document.createElement("ytd-engagement-panel-section-list-renderer");
       panel.setAttribute("visibility","ENGAGEMENT_PANEL_VISIBILITY_EXPANDED");
       if (occupied) { panel.textContent = "Chapter list"; watch.append(panel); }
       button.onclick = () => {
         button.dataset.clicks = String(Number(button.dataset.clicks ?? 0) + 1);
+        if (ignoreFirst && button.dataset.clicks === "1") return;
         panel.innerHTML = '<ytd-transcript-segment-renderer><b class="segment-timestamp">0:03</b><span class="segment-text"></span></ytd-transcript-segment-renderer>';
         panel.querySelector(".segment-text")!.textContent = first;
         watch.append(panel);
       };
-    }, {occupied, first:dialogue[0][0]});
+    }, {occupied, first:dialogue[0][0], rail, ignoreFirst});
+    await prepare?.();
     await open();
     await click("#captions");
   };
+  const asset = "https://www.youtube.com/api/timedtext?v=fixture&lang=en&fmt=json3";
+  await web.route(asset, route => route.fulfill({json:{events: [
+    {tStartMs:0,dDurationMs:3000,segs:[{utf8:dialogue[1][0]}]},
+    {tStartMs:3000,dDurationMs:3000,segs:[{utf8:dialogue[2][0]}]},
+  ]}}));
+  const beforeLoad = (await calls()).length;
+  await watch(false, false, false, async () => {
+    await web.evaluate(async url => {
+      const video = document.querySelector("video")!;
+      video.removeAttribute("src");
+      video.load();
+      const cc = document.createElement("button");
+      cc.className = "ytp-subtitles-button";
+      cc.ariaPressed = "true";
+      video.after(cc);
+      await (await fetch(url)).text();
+    }, asset);
+  });
+  await eventually(async () => (await popup.evaluate(async () =>
+    (await chrome.runtime.sendMessage({type:"video.action",action:"status"})).result.track)) === "youtube", "track before metadata");
+  await delay(500);
+  assert.equal((await calls()).length,beforeLoad,"never translate a provisional time-zero caption");
+  assert(!await caption.isVisible());
+  await web.evaluate(() => {
+    const video = document.querySelector("video")!;
+    video.addEventListener("loadedmetadata", () => { video.currentTime = 3.4; }, {once:true});
+    video.src = "/lake.webm";
+  });
+  await currentCaption(dialogue[2][1]);
+  assert(!(await calls()).slice(beforeLoad).includes(dialogue[1][0]));
+  assert.equal(await web.locator("#view").getAttribute("data-clicks"),null);
+  pass("watch fixture · wait for first playable frame on a time link");
+  await web.locator(".ytp-subtitles-button").evaluate(button => button.ariaPressed = "false");
+  await currentCaption(dialogue[0][1]);
+  assert.equal(await web.locator("#view").getAttribute("data-clicks"),"1");
+  await click("#captions");
+  await web.unroute(asset);
+  pass("watch fixture · fall back to transcript when site CC is turned off during playback");
+
+  const beforeTargetTrack = (await calls()).length;
+  await watch(false, false, false, async () => {
+    await web.evaluate(text => {
+      const line = document.createElement("span");
+      line.className = "ytp-caption-segment";
+      line.textContent = text;
+      document.querySelector("video")!.after(line);
+    }, sameLanguage);
+  });
+  await hint.waitFor({ state:"visible" });
+  assert.match(await hint.innerText(), /原声语言/);
+  await delay(1050);
+  assert(await hint.isVisible(), "the next player tick must not clear the explanation");
+  assert.equal((await calls()).length,beforeTargetTrack);
+  await web.locator(".ytp-caption-segment").evaluate((el,text) => el.textContent = text,dialogue[1][0]);
+  await currentCaption(dialogue[1][1]);
+  assert.equal(await hint.count(),0);
+  assert.equal(await web.locator("#view").getAttribute("data-clicks"),null);
+  await click("#captions");
+  pass("watch fixture · a matching site language explains how to switch, English resumes without an extra click");
+
+  await watch(false, false, false, async () => {
+    await worker.evaluate(() => { nativeFixture.holdPage = true; });
+    await web.evaluate(text => {
+      const line = document.createElement("span");
+      line.className = "ytp-caption-segment";
+      line.textContent = text;
+      document.querySelector("video")!.after(line);
+    },dialogue[2][0]);
+  });
+  await eventually(() => worker.evaluate(() => !!nativeFixture.pendingPage.length), "an in-flight caption request");
+  await worker.evaluate(() => {
+    nativeFixture.holdPage = false;
+    nativeFixture.disconnect();
+  });
+  await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent === "此句保留原文");
+  const dropped = (await calls()).length;
+  await delay(1000);
+  assert.equal((await calls()).length,dropped);
+  await web.locator(".ytp-caption-segment").evaluate((el,text) => el.textContent = text,dialogue[3][0]);
+  await currentCaption(dialogue[3][1]);
+  await worker.evaluate(() => nativeFixture.pendingPage.splice(0).forEach(send=>send()));
+  await delay(120);
+  await currentCaption(dialogue[3][1]);
+  assert.equal((await calls()).length,dropped+1);
+  await click("#captions");
+  pass("watch fixture · host exits mid-line, no automatic duplicate, next cue resumes, late reply ignored");
+
   await watch();
   await hint.waitFor({state:"visible"});
   assert.match(await hint.innerText(), /0:03/);
@@ -387,4 +494,65 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await caption.waitFor({state:"detached"});
   assert.equal(await hint.count(),0);
   pass("watch fixture · respect an occupied panel, manual selection and cleanup");
+  await watch(false, false, true);
+  await hint.waitFor({state:"visible",timeout:10000});
+  await seek(3.3);
+  await currentCaption(dialogue[0][1]);
+  assert.equal(await web.locator("#view").getAttribute("data-clicks"),"2");
+  await click("#captions");
+  pass("watch fixture · retry a no-op transcript click once");
+  await watch(false, true);
+  await hint.waitFor({state:"visible"});
+  await seek(3.3);
+  await currentCaption(dialogue[0][1]);
+  assert.equal(await web.locator("#view").getAttribute("data-clicks"),"1");
+  pass("watch fixture · delayed side-rail description and a single transcript click");
+  const recovery = web.locator('[data-folio-ui="caption-recovery"]');
+  await web.evaluate(text => {
+    const line = document.querySelector("ytd-transcript-segment-renderer")!;
+    const next = line.cloneNode(true) as Element;
+    next.querySelector(".segment-timestamp")!.textContent = "0:16";
+    next.querySelector(".segment-text")!.textContent = text;
+    line.after(next);
+  },dialogue[1][0]);
+  await eventually(async()=> (await popup.evaluate(async()=> (await chrome.runtime.sendMessage({type:"video.action",action:"status"})).result.cueCount))===2, "delayed second cue");
+  await currentCaption(dialogue[0][1]);
+  await web.evaluate(() => {
+    const error = document.createElement("div");
+    error.className = "ytp-error";
+    error.textContent = "Playback failed";
+    document.querySelector(".html5-video-player")!.append(error);
+    document.querySelector("video")!.currentTime = 0;
+  });
+  const retry = recovery.getByRole("button",{name:"从 0:03 重试"});
+  await retry.waitFor({state:"visible"});
+  const requests = (await calls()).length;
+  await retry.evaluate(b=>(b as HTMLElement).click());
+  await delay(950);
+  assert.equal(web.url(),"https://www.youtube.com/watch?v=fixture");
+  assert.equal((await calls()).length,requests);
+  await recovery.getByText("接着读字幕").click();
+  await recovery.getByText(dialogue[0][1],{exact:true}).waitFor();
+  await recovery.getByText("下一句").click();
+  await recovery.getByText(dialogue[1][1],{exact:true}).waitFor();
+  await recovery.getByText("上一句").click();
+  await recovery.getByText(dialogue[0][1],{exact:true}).waitFor();
+  assert.equal((await calls()).length,requests+1);
+  await recovery.getByText("收起").click();
+  pass("watch fixture · keep last timestamp, no automatic navigation, read on demand, ignore untrusted clicks");
+  await retry.click();
+  await web.waitForURL("https://www.youtube.com/watch?v=fixture&t=3s");
+  await web.waitForFunction(()=>document.querySelector("video")!.readyState>=2);
+  await web.evaluate(text => {
+    const node = document.createElement("div");
+    node.className = "ytp-caption-segment";
+    node.textContent = text;
+    document.querySelector(".html5-video-player")!.append(node);
+  },dialogue[2][0]);
+  await currentCaption(dialogue[2][1]);
+  assert.equal(await recovery.count(),0);
+  await web.reload();
+  await delay(1100);
+  assert.equal(await popup.evaluate(async()=> (await chrome.runtime.sendMessage({type:"video.action",action:"status"})).result.state),"off");
+  pass("watch fixture · retry restores subtitles exactly once on the timestamped watch page");
 }

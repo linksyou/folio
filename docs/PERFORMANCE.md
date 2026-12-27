@@ -15,6 +15,8 @@ FOLIO_VIDEO_OUTPUT=test-results/bili npx --no-install tsx scripts/test-public-bi
 FOLIO_VIDEO_SAMPLE=cs50 FOLIO_COURSE_DIR=/path/to/course FOLIO_VIDEO_FROM=76 FOLIO_VIDEO_OUTPUT=test-results/course npx --no-install tsx scripts/test-public-video.ts
 ```
 
+要单独排查关弹窗后的字幕断开，请保留上面的 `FOLIO_LOCAL_MODEL_URL`，运行 `npm run test:caption-idle`。加 `FOLIO_IDLE_NATIVE=1` 可换成本机辅助程序。测试用一个全新的 Chrome 配置和本地网页，不接调试器。页面停在中文字幕 50 秒后改为英文，使用辅助程序时等 110 秒。检查后台确实重新启动、只有一次模型请求、页面显示了中文。这个结果只用于检查空闲恢复。
+
 - 第一项使用模拟翻译服务和本地视频，覆盖文稿后续行、已打开的章节面板、时间链接、滚动、切换视频、全屏和停止。
 - 第二项在 YouTube 观看页只开 Folio「字幕」，不代点播放器 CC 或 Folio 的文稿按钮。可切到 `harvard`。第三项是 B 站匿名播放器加自备的三条测试字幕。登录受限时检查提示和零请求，另计手动载入结果。
 - 最后一项使用本地的 `lecture0-360p.mp4` 及 `lecture0.srt`。两个文件需要来自同一版课程。YouTube 和本地课程默认都尝试正常速率播放 600 秒，再跳转三次。可用 `FOLIO_VIDEO_SECONDS` 指定短测的播放秒数。

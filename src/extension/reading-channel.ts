@@ -3,6 +3,7 @@ import { AppError } from "../shared/errors.js";
 import type { TargetLanguage } from "../shared/languages.js";
 import type { PublicError, TextBlock, Translation, TranslationPriority } from "../shared/protocol.js";
 
+export const VIDEO_RESUME = "folio:caption-resume:";
 export const QUICK_PORT = "folio:selection";
 export const FILE_PORT = "folio:file";
 export interface ReadingPreferences {
@@ -16,7 +17,8 @@ export interface ReadingPreferences {
 }
 export type ReadingRequest =
   | { type: "translate"; context?: TranslationContext; id: string; blocks: TextBlock[]; priority: TranslationPriority }
-  | { type: "cancel"; id: string };
+  | { type: "cancel"; id: string }
+  | { type: "video.retry"; seconds: number };
 export type ReadingReply =
   | { type: "ready"; preferences: ReadingPreferences }
   | { type: "progress" | "result"; id: string; translations: Translation[] }
@@ -81,6 +83,12 @@ export class ReadingSession {
       signal?.addEventListener("abort", cancel, { once: true });
       this.send({ type: "translate", id, blocks, priority, ...(useContext && context ? { context } : {}) });
     });
+  }
+
+  get isClosed() { return this.closed; }
+
+  retryVideo(seconds: number) {
+    if (!this.closed) this.send({type:"video.retry", seconds});
   }
 
   private send(message: ReadingRequest) {

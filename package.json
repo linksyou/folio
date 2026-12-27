@@ -1,6 +1,6 @@
 {
   "name": "folio",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "private": true,
   "description": "A local-first translator for web pages, documents and video subtitles with ChatGPT sign-in and custom APIs.",
   "type": "module",
@@ -19,6 +19,7 @@
     "test:browser": "tsx scripts/test-browser.ts",
     "test:sites": "tsx scripts/test-sites.ts",
     "test:local-model": "npm run build && tsx scripts/test-local-model.ts",
+    "test:caption-idle": "npm run build && tsx scripts/test-caption-idle.ts",
     "test:reading": "npm run build && tsx scripts/test-reading.ts",
     "test:terms": "npm run build && tsx scripts/test-term-drafts.ts",
     "test:upgrade": "npm run build && tsx scripts/test-upgrade.ts",

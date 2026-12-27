@@ -5,7 +5,8 @@ import { checkGlossaryBase } from "../shared/glossary.js";
 import { validateCommand } from "../shared/validation.js";
 import { listSites, reconcileSiteRules, updateSite, siteForUrl, siteStatus } from "./site-rules.js";
 import { CACHE_ENABLED_KEY, cacheEnabled } from "./cache-settings.js";
-import { checkVersion, installReadingChannels, invalidateQuickMemory, videoAction } from "./reading-background.js";
+import { checkVersion, installReadingChannels, invalidateQuickMemory, startVideo, videoAction } from "./reading-background.js";
+import { forgetRetry, resumedDocument } from "./video-resume.js";
 import { type Route, pageEpoch, invalidateStarts, pageEpochs, navigationSequences } from "./page-routes.js";
 import { connection, timings, reuse, detachJob, dispatchBatch } from "./page-batches.js";
 import { cancelRoute, pageAction, publishPageFailure, automaticPage, stopOrigin } from "./page-actions.js";
@@ -173,6 +174,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionRequest, sender, reply) 
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  forgetRetry(tabId);
   navigationSequences.delete(tabId);
   const epoch = invalidateStarts(tabId);
   void cancelRoute(tabId, "clear").catch(() => undefined).finally(() => {
@@ -182,7 +184,9 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 
 // Tab loading covers top-level navigation and reload without webNavigation or
 // tabs permissions. Ignore unrelated updates such as titles and loading finish.
-chrome.tabs.onUpdated.addListener((tabId, change) => {
+chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
+  const from = resumedDocument(tabId, change, tab);
+  if (from) void startVideo(tab, from).catch(() => {});
   if (change.status !== "loading") return;
   invalidateStarts(tabId);
   // Loading is also observed during some same-document navigations. Retain the

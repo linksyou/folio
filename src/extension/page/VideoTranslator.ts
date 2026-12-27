@@ -3,17 +3,18 @@ import { CaptionWindow } from "./CaptionWindow.js";
 import { pageError } from "../../shared/page-feedback.js";
 import { publicError } from "../../shared/errors.js";
 import type { VideoStatus } from "../../shared/protocol.js";
-import type { ReadingSession } from "../reading-channel.js";
+import type { CaptionSession } from "../caption-session.js";
 import { CaptionLayer, type Line } from "./CaptionLayer.js";
 import { playerSubtitle, watchPlayer } from "./player-captions.js";
 import { CaptionBuffer } from "./CaptionBuffer.js";
 import { isAlreadyTargetLanguage } from "./language.js";
 import { LANGUAGES, type TargetLanguage } from "../../shared/languages.js";
 import { NativeCaptions, pickVideo } from "./native-captions.js";
-import { PlayerTrack, sameVideoPage } from "./player-track.js";
-import type { CaptionTimeline } from "./caption-timeline.js";
+import { PlaybackRecovery, clock } from "./PlaybackRecovery.js";
+import { PlayerTrack, playerSite, sameVideoPage } from "./player-track.js";
+import type { CaptionTimeline, Cue } from "./caption-timeline.js";
 
-type VideoSession = Pick<ReadingSession, "translate" | "close">;
+type VideoSession = Pick<CaptionSession, "translate" | "close" | "retryVideo">;
 
 /** Session-local lookahead. A seek may use a finished translation but never a late cue's output. */
 export class VideoTranslator {
@@ -24,12 +25,16 @@ export class VideoTranslator {
   private readonly lookahead: CaptionWindow;
   private seekTimer?: number;
   private followingSeek = false;
+  private reconnecting = false;
   private layer = new CaptionLayer(() => this.reposition());
   private readonly buffer: CaptionBuffer;
   private current?: Line;
   private pending?: AbortController;
   private readonly url = new URL(location.href);
   private triedTranscript = false;
+  private ccEnabled?: boolean;
+  private lastPlayed = 0;
+  private recovery?: PlaybackRecovery;
   private source?: string;
   private waitingSince = 0;
   private timer?: number;
@@ -40,6 +45,7 @@ export class VideoTranslator {
   private readonly tick = () => this.refresh();
   private readonly native = new NativeCaptions(track => this.layer.owns(track), this.tick);
   private readonly reposition = () => {
+    if (this.video) this.recovery?.move(this.video);
     if (this.video && this.current) this.layer.position(this.video, this.current);
     else if (this.video) this.layer.moveHint(this.video);
   };
@@ -100,6 +106,7 @@ export class VideoTranslator {
   }
 
   private detach() {
+    this.closeRecovery();
     this.layer.clearHint();
     this.mediaEvents?.abort();
     clearTimeout(this.seekTimer);
@@ -125,11 +132,22 @@ export class VideoTranslator {
     if (!video) return;
     this.video = video;
     this.triedTranscript = false;
+    this.ccEnabled = undefined;
     this.waitingSince = performance.now();
     this.source = video.currentSrc;
     this.mediaEvents = new AbortController();
     const options = { signal: this.mediaEvents.signal };
     this.media = new PlayerTrack(video,options.signal,this.tick);
+    if (playerSite(this.url) === "youtube") {
+      const remember = () => {
+        // The failed player fires emptied/timeupdate with a zero clock.
+        if (video.readyState >= 2 && video.currentTime > 0 && !video.seeking && !video.ended &&
+            !document.hidden && this.media?.active) this.lastPlayed = video.currentTime;
+      };
+      remember();
+      video.addEventListener("timeupdate", remember, options);
+      video.addEventListener("seeked", remember, options);
+    }
     for (const type of ["seeked", "loadedmetadata", "loadeddata", "emptied", "ended", "error", "ratechange", "playing", "pause"]) video.addEventListener(type, this.tick, options);
     video.addEventListener("seeking", () => {
       this.resetLine();
@@ -140,7 +158,7 @@ export class VideoTranslator {
       // On slow networks the destination can be known before the video
       // is buffered. Wait for the scrub to settle, then warm just this cue.
       this.seekTimer = window.setTimeout(() => {
-        if (!video.seeking || document.hidden || pickVideo() !== video || !sameVideoPage(this.url, location.href) || !this.media?.active) return;
+        if (this.reconnecting || !video.seeking || document.hidden || pickVideo() !== video || !sameVideoPage(this.url, location.href) || !this.media?.active) return;
         const cue = this.timeline?.at(video.currentTime);
         if (cue && this.timeline) this.lookahead.warm(cue, this.timeline);
       }, 110);
@@ -151,6 +169,11 @@ export class VideoTranslator {
 
   private sync(video: HTMLVideoElement) {
     this.media?.inspect();
+    const cc = this.media?.ccEnabled;
+    if (cc !== undefined && this.media?.active) {
+      if (this.ccEnabled && !cc) this.triedTranscript = false;
+      this.ccEnabled = cc;
+    }
     const trackChanged = this.native.sync(video);
     if (trackChanged || this.timeline !== this.media?.current) {
       this.timeline = this.media?.current;
@@ -191,6 +214,7 @@ export class VideoTranslator {
     // Scrolling into the comments must not discard a local subtitle file
     // or reopen a transcript. Pause requests while the same player is away.
     if (document.hidden || (!video && this.video?.isConnected && this.source === this.video.currentSrc)) {
+      this.closeRecovery();
       this.layer.clearHint();
       if (this.current) this.resetLine();
       this.buffer.cancel();
@@ -201,14 +225,14 @@ export class VideoTranslator {
     }
     // A sidecar chosen before loadedmetadata still belongs to this element's first source.
     if (video && video === this.video && !this.source) this.source = video.currentSrc;
-    if (video !== this.video || (video && video.currentSrc !== this.source)) this.attach(video);
+    if (video !== this.video || (video && video.currentSrc !== this.source && !this.media?.failed)) this.attach(video);
     if (!video) {
       this.state.state = "waiting";
       const embedded = document.querySelector('iframe[src*="youtube.com/embed/"],iframe[src*="youtube-nocookie.com/embed/"],iframe[src*="player.bilibili.com/"]');
       this.state.message = embedded ? "请在视频原站打开后再试" : "请将视频滚到可见位置";
       return;
     }
-    this.sync(video);
+    if (!this.media?.failed) this.sync(video);
     if (!this.media?.active) {
       this.layer.clearHint();
       this.resetLine();
@@ -216,6 +240,25 @@ export class VideoTranslator {
       this.lookahead.reset();
       this.state.state = "waiting";
       this.state.message = this.media?.failed ? "视频暂不可用" : "等待正片";
+      if (this.media?.failed && playerSite(this.url) === "youtube") {
+        this.state.message = this.lastPlayed ? "播放中断 · " + clock(this.lastPlayed) : "视频暂不可用";
+        this.recovery ??= new PlaybackRecovery(seconds => {
+          if (this.interrupted()) void this.session.retryVideo(seconds).catch(() => {
+            if (this.interrupted()) this.state.message = "请刷新后重新打开字幕";
+          });
+        }, (cue,signal) => this.readStopped(cue,signal));
+        this.recovery.show(video,this.lastPlayed,this.timeline);
+      } else this.closeRecovery();
+      return;
+    }
+    this.closeRecovery();
+    // A watch link can report time zero and expose captions before its
+    // starting position is known. Never paint or send that provisional cue.
+    if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA && !video.seeking) {
+      this.layer.clearHint();
+      if (this.current) this.resetLine();
+      this.state.state = "waiting";
+      this.state.message = "等待播放";
       return;
     }
     const line = this.read(video);
@@ -239,7 +282,6 @@ export class VideoTranslator {
       }
       return;
     }
-    this.layer.clearHint();
     this.state.state = "active";
     if (line.text === this.current?.text && line.start === this.current.start && line.native === this.current.native) {
       this.current.element = line.element;
@@ -247,6 +289,7 @@ export class VideoTranslator {
       if (!video.paused && line.start !== undefined) this.prefetch(video);
       return;
     }
+    this.layer.clearHint();
     this.lookahead.leave(this.current);
     this.resetLine(true);
     this.current = line;
@@ -263,6 +306,10 @@ export class VideoTranslator {
       this.state.message = "等待对白";
     } else if (isAlreadyTargetLanguage(line.text, this.target, line.element?.closest("[lang]")?.getAttribute("lang") ?? this.timeline?.language ?? this.native.track?.language)) {
       this.state.message = "已是" + LANGUAGES[this.target].label;
+      if (this.layer.bilingual && playerSite(this.url) === "youtube" && this.timeline?.source !== "file") {
+        const where = this.timeline?.source === "transcript" && !line.element ? "文稿下方" : "播放器「设置 → 字幕」";
+        this.layer.hint(video, this.state.message + "，看双语请在" + where + "选原声语言");
+      }
     } else {
       this.state.encountered = (this.state.encountered ?? 0) + 1;
       if (!this.state.shown) this.state.message = "翻译中…";
@@ -271,12 +318,33 @@ export class VideoTranslator {
     if (!line.element || line.start !== undefined) this.prefetch(video);
   }
 
+  private closeRecovery() {
+    this.recovery?.hide();
+    this.recovery = undefined;
+  }
+
+  private interrupted() {
+    return !this.stopped && !document.hidden && this.media?.failed && this.video?.isConnected &&
+      pickVideo() === this.video && sameVideoPage(this.url,location.href);
+  }
+
+  private async readStopped(cue:Cue, signal:AbortSignal) {
+    if (signal.aborted || !this.interrupted()) return "";
+    const ready = this.buffer.get(cue);
+    if (ready) return ready;
+    if (!/\p{L}/u.test(cue.text) || isAlreadyTargetLanguage(cue.text,this.target,this.timeline?.language)) return "";
+    const [value] = await this.session.translate([{id:"1",text:cue.text}],"visible",undefined,signal,
+      this.lookahead.context(cue,this.timeline));
+    if (signal.aborted || !this.interrupted()) return "";
+    this.buffer.remember(cue,value.text);
+    return value.text;
+  }
+
   private explainWait(video: HTMLVideoElement, hasSource: boolean) {
     if (hasSource) {
       const next = this.timeline?.cues[this.timeline.next(video.currentTime)]?.start;
       if (!this.state.encountered && next && next > video.currentTime + 2) {
-        const stamp = Math.floor(next / 60) + ":" + String(Math.floor(next % 60)).padStart(2, "0");
-        this.layer.hint(video, "已载入字幕 · 下一句 " + stamp);
+        this.layer.hint(video, "已载入字幕 · 下一句 " + clock(next));
       } else this.layer.clearHint();
       return;
     }
@@ -288,7 +356,7 @@ export class VideoTranslator {
   }
 
   private isCurrent(video: HTMLVideoElement, line: Line) {
-    if (this.stopped || this.video !== video || line !== this.current || !sameVideoPage(this.url, location.href) || this.source !== video.currentSrc) return false;
+    if (this.stopped || document.hidden || this.video !== video || line !== this.current || !sameVideoPage(this.url, location.href) || this.source !== video.currentSrc) return false;
     const latest = this.read(video);
     return latest?.text === line.text && latest.start === line.start;
   }
@@ -331,6 +399,7 @@ export class VideoTranslator {
         result = value.text;
         this.buffer.remember(line, result);
       }
+      this.reconnecting = false;
       this.layer.show(video, line, result);
       this.record((first ?? performance.now()) - start, false);
       if (this.followingSeek) {
@@ -342,20 +411,26 @@ export class VideoTranslator {
       const feedback = pageError(publicError(error));
       // A bad cue must not mute the rest of the programme. Keep the
       // original, discard any unverified draft, and advance normally.
-      if (["INVALID_RESPONSE", "UNTRANSLATED", "INCOMPLETE_RESPONSE", "VALUE_CHANGED",
-           "NETWORK_ERROR", "TIMEOUT", "PROVIDER_ERROR"].includes(feedback.code)) {
-        this.layer.show(video, line, "");
-        this.followingSeek = false;
-        this.state.missed = (this.state.missed ?? 0) + 1;
-        this.state.message = "此句保留原文";
+      const lost = feedback.code === "NATIVE_DISCONNECTED" || feedback.code === "HOST_UNAVAILABLE";
+      if (lost && !this.reconnecting) {
+        // The host can also exit mid-request. Retry only on the next
+        // visible cue, never resubmit the interrupted line in a loop.
+        this.reconnecting = true;
+        this.buffer.cancel();
+      } else if (!["INVALID_RESPONSE", "UNTRANSLATED", "INCOMPLETE_RESPONSE", "VALUE_CHANGED",
+                   "NETWORK_ERROR", "TIMEOUT", "PROVIDER_ERROR"].includes(feedback.code)) {
+        this.stop(feedback.message);
         return;
       }
-      this.stop(feedback.message);
+      this.layer.show(video, line, "");
+      this.followingSeek = false;
+      this.state.missed = (this.state.missed ?? 0) + 1;
+      this.state.message = "此句保留原文";
     }
   }
 
   private prefetch(video: HTMLVideoElement) {
-    if (this.followingSeek && this.pending && this.current && !this.buffer.get(this.current)) return;
+    if (this.reconnecting || (this.followingSeek && this.pending && this.current && !this.buffer.get(this.current))) return;
     if (this.timeline || this.current?.start !== undefined) this.lookahead.forecast(video, this.timeline);
   }
 }

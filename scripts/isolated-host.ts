@@ -10,8 +10,8 @@ import { LOCAL_ACCESS } from "../src/extension/loopback.js";
 import { installHost } from "./install-host.js";
 
 /** root must be a new private directory. The caller closes the browser and removes root. */
-export async function launchInstalled(root: string, dist: string, origins = ["https://folio.test"], locale?: string,
-  setup: { skipNative?: boolean; grantLoopback?: boolean; toolbar?: "dark" | "light" } = {}) {
+type TestSetup = { skipNative?: boolean; grantLoopback?: boolean; toolbar?: "dark" | "light" };
+export async function prepareInstalled(root: string, dist: string, origins: string[], setup: TestSetup) {
   for (const origin of origins) {
     const url = new URL(origin);
     assert(url.protocol === "https:" && url.origin === origin && !origin.includes("*"), "one explicit test origin per grant");
@@ -42,6 +42,12 @@ export async function launchInstalled(root: string, dist: string, origins = ["ht
   const grants = origins.map(origin => origin + "/*");
   if (setup.grantLoopback) grants.push(LOCAL_ACCESS);
   await writeFile(manifest, JSON.stringify({ ...config, host_permissions:grants }));
+  return { home, profile, extension, background };
+}
+
+export async function launchInstalled(root: string, dist: string, origins = ["https://folio.test"], locale?: string,
+  setup: TestSetup = {}) {
+  const { home, profile, extension } = await prepareInstalled(root, dist, origins, setup);
   return chromium.launchPersistentContext(profile, {
     locale, viewport: { width: 1280, height: 940 }, deviceScaleFactor: 2, colorScheme: setup.toolbar ?? "light",
     headless: true, channel: "chromium", executablePath: process.env.FOLIO_BROWSER_EXECUTABLE,

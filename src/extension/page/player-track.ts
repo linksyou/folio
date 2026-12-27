@@ -1,5 +1,5 @@
 import { CaptionTimeline, jsonTimeline, trackLimit } from "./caption-timeline.js";
-import { hasTranscriptAction, openTranscript, panelFor, segments, transcriptTimeline } from "./transcript.js";
+import { hasTranscriptAction, TranscriptOpener, panelFor, segments, transcriptTimeline } from "./transcript.js";
 
 type Site = "youtube" | "bilibili";
 export function playerSite(url: URL): Site | undefined {
@@ -68,7 +68,7 @@ export class PlayerTrack {
   private nextCheck = 0;
   private canOpen = false;
   private newest = -1;
-  private openingUntil = 0;
+  private opener = new TranscriptOpener();
   private readonly created = performance.now();
 
   constructor(private video: HTMLVideoElement, private signal: AbortSignal, private refresh: () => void) {
@@ -87,9 +87,14 @@ export class PlayerTrack {
       this.track = undefined;
     }, {once:true});
   }
-  get opening() { return !this.track && performance.now() < this.openingUntil; }
+  get opening() { return !this.track && this.opener.pending; }
   get canOpenTranscript() { return this.canOpen && !this.track && !this.opening; }
   get current() { return this.track; }
+  get ccEnabled() {
+    if (this.site !== "youtube") return;
+    const state = this.video.closest(".html5-video-player")?.querySelector(".ytp-subtitles-button")?.ariaPressed;
+    if (state === "true" || state === "false") return state === "true";
+  }
   get failed() {
     if (this.video.error) return true;
     const player = this.video.closest(".html5-video-player");
@@ -105,9 +110,8 @@ export class PlayerTrack {
   open(manual = true) {
     if (!this.canOpenTranscript || !this.live() || !this.active) return false;
     if (!manual && (this.video.seeking || this.video.ended || !Number.isFinite(this.video.duration) ||
-        this.youtubeCaptions() && performance.now() - this.created < 2500)) return false;
-    if (!openTranscript(this.video, manual)) return false;
-    this.openingUntil = performance.now() + 6000;
+        this.ccEnabled && performance.now() - this.created < 2500)) return false;
+    if (!this.opener.open(this.video, manual)) return false;
     this.nextCheck = 0;
     return true;
   }
@@ -121,10 +125,16 @@ export class PlayerTrack {
     if (!URL.canParse(entry.name) || !this.active || this.loginRequired) return;
     const asset = trackAsset(new URL(entry.name), this.url);
     if (!asset || this.seen.has(entry.name) || this.seen.size >= 24) return;
-    if (asset.site === "youtube" && !this.youtubeCaptions()) return;
+    if (asset.site === "youtube" && !this.ccEnabled) return;
     this.seen.add(entry.name);
     this.newest = entry.startTime;
     this.loading?.abort();
+    if (this.track?.source === "youtube" && this.track.language !== asset.language) {
+      // A newly selected language must not use predictions from the old
+      // track while its response is pending or if it is unavailable.
+      this.track = undefined;
+      this.refresh();
+    }
     const request = this.loading = new AbortController();
     const signal = AbortSignal.any([request.signal,AbortSignal.timeout(5000)]);
     void fetch(entry.name, {cache:"force-cache", credentials:"omit", referrerPolicy:"no-referrer", redirect:"error", signal})
@@ -136,12 +146,10 @@ export class PlayerTrack {
         this.refresh();
       }).catch(() => { /* Cookie-only, rate-limited or unavailable. Stay on visible text. */ });
   }
-  private youtubeCaptions() {
-    return this.video.closest(".html5-video-player")?.querySelector('.ytp-subtitles-button[aria-pressed="true"]');
-  }
 
   select(file?: CaptionTimeline) {
     this.loading?.abort();
+    this.opener.cancel();
     this.track = file;
     this.panelObserver?.disconnect();
     this.loadedPanel = undefined;
@@ -153,7 +161,9 @@ export class PlayerTrack {
     if (this.loginRequired) this.track = undefined;
     if (this.site !== "youtube") return;
     if (this.track?.source === "youtube") {
-      if (this.youtubeCaptions()) return;
+      // A player rebuild can briefly remove the button. Only an explicit
+      // off state retires this selected track.
+      if (this.ccEnabled !== false) return;
       this.track = undefined;
     }
     if (this.track && this.loadedPanel?.isConnected) return;
@@ -161,11 +171,13 @@ export class PlayerTrack {
     this.nextCheck = time + (this.opening ? 200 : 900);
     const panel = panelFor(this.video);
     if (!panel) {
+      this.opener.advance(this.video);
       this.panelObserver?.disconnect();
       this.loadedPanel = undefined;
       this.canOpen = hasTranscriptAction(this.video);
       return;
     }
+    this.opener.cancel();
     this.canOpen = false;
     const lines = segments(panel);
     if (lines.length && Number.isFinite(this.video.duration)) {
