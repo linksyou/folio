@@ -156,6 +156,9 @@ try {
   for (const colorScheme of ["light", "dark"] as const) {
     await article.emulateMedia({ colorScheme, reducedMotion: "reduce" });
     await article.setViewportSize({ width: 360, height: 640 });
+    // The panel can already fit before Chromium dispatches resize. Measure
+    // the handle after that frame so hover is compared at the same height.
+    await article.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => done())));
     await article.waitForFunction(() => {
       const box = document.querySelector('[data-folio-ui="floating"]')!.shadowRoot!.querySelector(".panel")!.getBoundingClientRect();
       return box.x >= 0 && box.right <= innerWidth && box.y >= 0 && box.bottom <= innerHeight;
