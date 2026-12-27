@@ -2,7 +2,7 @@ import type { CaptionFile, VideoStatus } from "../shared/protocol.js";
 import type { SiteStatus } from "./site-rules.js";
 import { required, announce, send } from "./ui.js";
 
-type Action = "status" | "start" | "stop" | "transcript" | "attach" | "detach";
+type Action = "status" | "start" | "stop" | "transcript" | "source" | "attach" | "detach";
 const labels = { transcript:"文稿 · 估时", file:"本地字幕", youtube:"YouTube 字幕", bilibili:"哔哩哔哩字幕",
   native:"原生字幕", live:"实时字幕" };
 
@@ -12,6 +12,7 @@ export function popupVideo(site: () => SiteStatus | undefined, sync: () => void,
   const timing = required("video-timing");
   const info = required("video-info");
   const row = required("video-controls");
+  const sourceButton = required<HTMLButtonElement>("caption-source");
   const transcript = required<HTMLButtonElement>("use-transcript");
   const attach = required<HTMLButtonElement>("add-caption");
   const input = required<HTMLInputElement>("local-caption");
@@ -40,6 +41,7 @@ export function popupVideo(site: () => SiteStatus | undefined, sync: () => void,
     last = result.ok ? result.result : undefined;
     toggle.checked = last?.state === "waiting" || last?.state === "active";
     sync();
+    sourceButton.hidden = !toggle.checked || !last?.canChooseSource;
     transcript.hidden = !toggle.checked || !last?.canOpenTranscript;
     attach.hidden = !toggle.checked || !last?.hasVideo;
     const local = last?.track === "file";
@@ -58,6 +60,7 @@ export function popupVideo(site: () => SiteStatus | undefined, sync: () => void,
   }
 
   toggle.onchange = () => void action(toggle.checked ? "start" : "stop");
+  sourceButton.onclick = () => void action("source").then(() => window.close());
   transcript.onclick = () => void action("transcript");
   attach.onclick = () => {
     if (last?.track === "file") return void action("detach");

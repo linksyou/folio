@@ -309,8 +309,9 @@ details[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
 .film-still.translation-first .preview-cues { flex-direction: column-reverse; }
 .preview-cues { position: absolute; display: flex; flex-direction: column; width: 100%; text-align: center; left: 0; bottom: min(var(--position), 98% - 3.65em); font-size: calc(3.8cqw * var(--scale)); }
 .preview-cues span {
-  display: table; margin: 2px auto; padding: .05em .3em; color: #fff; background: none;
-  font-weight: 500; border-radius: 0; text-shadow: 0 1px 2px #000a, 0 0 12px #0006;
+  display: table; margin: 2px auto; padding: .05em .3em; color: #fff;
+  background: rgb(17 15 13 / var(--opacity,.8)); border-radius: .18em;
+  font-weight: 500; text-shadow: 0 1px 2px #000, 0 0 4px #000e, 0 0 12px #0008;
 }
 .preview-cues span:first-child { font-size: .82em; color: #f2f2f0; }
 .preview-cues span:last-child { font-weight: 600; letter-spacing: .02em; }

@@ -78,6 +78,7 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   const slider = bar.getByRole("slider");
   const background = () => caption.locator(".translation").evaluate(e=>getComputedStyle(e).backgroundColor);
   const oldColor = await background();
+  assert.equal(oldColor, "rgba(17, 15, 13, 0.8)");
   await slider.press("ArrowLeft");
   assert.equal(await slider.inputValue(),"79");
   assert.notEqual(await background(), oldColor);
@@ -432,6 +433,97 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   assert.equal(await web.locator("#view").getAttribute("data-clicks"),null);
   await click("#captions");
   pass("watch fixture · a matching site language explains how to switch, English resumes without an extra click");
+
+  const beforeMenu = (await calls()).length;
+  const chinese = asset.replace("lang=en","lang=zh-Hans");
+  await web.route(chinese, route => route.fulfill({json:{events:[
+    {tStartMs:0,dDurationMs:3000,segs:[{utf8:"Sam"}]},
+    {tStartMs:3000,dDurationMs:3000,segs:[{utf8:dialogue[2][0]}]},
+  ]}}));
+  await watch(false, false, false, async () => {
+    await web.evaluate(async url => {
+      const player = document.querySelector(".html5-video-player")!;
+      player.insertAdjacentHTML("beforeend", `
+        <button class="ytp-subtitles-button" aria-pressed="true">CC</button>
+        <button class="ytp-settings-button" aria-expanded="false">Settings</button>
+        <div hidden class="ytp-settings-menu">
+          <button class="ytp-menuitem" role="menuitem" id="other"><span class="ytp-menuitem-label">播放速度</span></button>
+          <button class="ytp-menuitem" role="menuitem" id="cc"><span class="ytp-menuitem-label">字幕</span></button>
+          <button role="menuitemradio" hidden id="english">英语</button>
+        </div>`);
+      const settings = player.querySelector<HTMLButtonElement>(".ytp-settings-button")!;
+      const menu = player.querySelector<HTMLElement>(".ytp-settings-menu")!;
+      settings.onclick = () => {
+        menu.hidden = !menu.hidden;
+        settings.ariaExpanded = String(!menu.hidden);
+      };
+      player.querySelector<HTMLElement>("#other")!.onclick = () => { throw Error("unrelated menu selected"); };
+      const en = player.querySelector<HTMLButtonElement>("#english")!;
+      player.querySelector<HTMLElement>("#cc")!.onclick = () => { en.hidden = false; };
+      en.onclick = () => { settings.click(); void fetch(url.replace("lang=zh-Hans", "lang=en")); };
+      await (await fetch(url)).text();
+    }, chinese);
+  });
+  const choose = hint.getByRole("button",{name:"选原文"});
+  await choose.waitFor({state:"visible"});
+  await popup.locator("#caption-source").waitFor({state:"visible"});
+  await choose.evaluate((button:HTMLButtonElement) => button.click());
+  assert.equal(await web.locator(".ytp-settings-button").getAttribute("aria-expanded"), "false");
+  await choose.click();
+  await web.locator("#english").waitFor({state:"visible"});
+  assert.equal((await calls()).length,beforeMenu,"names on the selected target track are not translated");
+  assert.equal(await web.locator(".ytp-subtitles-button").getAttribute("aria-pressed"), "true");
+  await web.route(asset,route => route.fulfill({json:{events:[
+    {tStartMs:0,dDurationMs:3000,segs:[{utf8:dialogue[1][0]}]},
+  ]}}));
+  await web.locator("#english").click();
+  await currentCaption(dialogue[1][1]);
+  await popup.locator("#caption-source").waitFor({state:"hidden"});
+  await click("#captions");
+  await web.unroute(asset);
+  await web.unroute(chinese);
+  pass("watch fixture · user opens YouTube's language picker, no implicit preference change or target-track translation");
+
+  // The player may deliver an empty CC response while the public transcript
+  // remains readable. This language picker belongs to the panel, not CC.
+  await web.route(asset,route => route.fulfill({body:"",contentType:"application/json"}));
+  await watch(false, false, false, async () => {
+    await web.evaluate(({zh,en}) => {
+      const watch = document.querySelector("ytd-watch-flexy")!;
+      watch.insertAdjacentHTML("beforeend", `
+        <button class="ytp-subtitles-button" aria-pressed="true">CC</button>
+        <ytd-engagement-panel-section-list-renderer visibility="ENGAGEMENT_PANEL_VISIBILITY_EXPANDED">
+          <button id="settings" aria-label="转写设置">More</button>
+          <ytd-transcript-segment-renderer>
+            <b class="segment-timestamp">0:00</b><span class="segment-text"></span>
+          </ytd-transcript-segment-renderer>
+        </ytd-engagement-panel-section-list-renderer>`);
+      document.querySelector("video")!.after(watch.querySelector(".ytp-subtitles-button")!);
+      const text = watch.querySelector<HTMLElement>(".segment-text")!;
+      text.textContent = zh;
+      watch.querySelector<HTMLElement>("#settings")!.onclick = () => {
+        document.body.insertAdjacentHTML("beforeend", `
+          <yt-transcript-settings-view-model>
+            <yt-list-item-view-model><span class="ytListItemViewModelTitle">语言</span></yt-list-item-view-model>
+            <button hidden id="language">英语</button>
+          </yt-transcript-settings-view-model>`);
+        const english = document.querySelector<HTMLButtonElement>("#language")!;
+        document.querySelector<HTMLElement>(".ytListItemViewModelTitle")!.onclick = () => { english.hidden = false; };
+        english.onclick = () => { text.textContent = en; };
+      };
+    },{zh:sameLanguage,en:dialogue[0][0]});
+  });
+  await choose.click();
+  await web.locator("#language").waitFor({state:"visible"});
+  assert.equal(await web.locator(".segment-text").innerText(),sameLanguage);
+  await web.evaluate(async url => { await (await fetch(url)).text(); },asset);
+  await eventually(async()=> (await hint.textContent())?.includes("仍显示中文文稿") === true, "explain missing CC");
+  await web.locator("#language").click();
+  await currentCaption(dialogue[0][1]);
+  await hint.waitFor({state:"hidden"});
+  await click("#captions");
+  await web.unroute(asset);
+  pass("watch fixture · empty selected captions keep the transcript, user switches its language without restarting");
 
   await watch(false, false, false, async () => {
     await worker.evaluate(() => { nativeFixture.holdPage = true; });

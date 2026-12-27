@@ -197,6 +197,7 @@ export interface VideoStatus {
   encountered?: number;
   missed?: number;
   canOpenTranscript?: boolean;
+  canChooseSource?: boolean;
   cueCount?: number;
   hasVideo?: boolean;
   state: "off" | "waiting" | "active" | "error";
@@ -210,7 +211,7 @@ export interface TermDraft { source:string; target:string }
 
 export type ExtensionRequest =
   | { type: "reader.status" }
-  | { type: "video.action"; action: "start" | "stop" | "status" | "transcript" | "detach" }
+  | { type: "video.action"; action: "start" | "stop" | "status" | "transcript" | "source" | "detach" }
   | { type: "video.action"; action: "attach"; file: CaptionFile }
   | { type: "cache.status" }
   | { type: "cache.set"; enabled: boolean }

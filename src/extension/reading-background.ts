@@ -162,7 +162,7 @@ export function installReadingChannels(connection: Pick<ModelConnection, "reques
   });
 }
 
-export async function videoAction(action: "start" | "stop" | "status" | "transcript" | "attach" | "detach", file?: CaptionFile) {
+export async function videoAction(action: "start" | "stop" | "status" | "transcript" | "source" | "attach" | "detach", file?: CaptionFile) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (tab?.id === undefined || !siteForUrl(tab.url)) throw new AppError("PAGE_UNAVAILABLE", "请在视频网页中使用。");
   const tabId = tab.id;
@@ -171,7 +171,7 @@ export async function videoAction(action: "start" | "stop" | "status" | "transcr
     const video = await chrome.tabs.sendMessage(tabId, { type: "video.command", action }, { frameId: 0 }).catch(() => undefined);
     return video ?? { state: "off" };
   }
-  if (action === "attach" || action === "detach" || action === "transcript") {
+  if (action === "attach" || action === "detach" || action === "transcript" || action === "source") {
     if ((await siteStatus(tab.url)).blocked) throw new AppError("PERMISSION_REQUIRED", "此网站已设为永不翻译。");
     if (action === "attach" && (!file || file.url !== tab.url || file.tabId !== tabId ||
         (file.format !== "srt" && file.format !== "vtt") || typeof file.text !== "string" || file.text.length > 2_000_000)) {

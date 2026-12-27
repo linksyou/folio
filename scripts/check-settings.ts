@@ -272,10 +272,13 @@ export async function checkSettings(settings: Page, worker: Worker, calls: () =>
     const saved = (await chrome.storage.local.get("folio.captionStyle"))["folio.captionStyle"] as Record<string,unknown>;
     return saved?.size===105 && saved.offset===1 && saved.opacity===75 && saved.translationFirst===true;
   }),"all three caption controls persisted");
+  const captionBackground = () => settings.locator(".preview-cues span").last().evaluate(e => getComputedStyle(e).backgroundColor);
+  assert.equal(await captionBackground(), "rgba(17, 15, 13, 0.75)");
   await fits(settings, 1280, 900, "light", "subtitle-settings");
   await fits(settings, 390, 844, "dark", "subtitle-mobile");
   await settings.locator("#caption-reset").click();
   assert(!await settings.locator("#caption-first").isChecked());
+  assert.equal(await captionBackground(), "rgba(17, 15, 13, 0.8)");
   await settings.setViewportSize({width:1280,height:900});
   await settings.emulateMedia({colorScheme:"light"});
   assert.equal((await calls()).length,0);

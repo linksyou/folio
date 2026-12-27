@@ -8,6 +8,7 @@ export class CaptionLayer {
   private translation = document.createElement("span");
   private original = document.createElement("span");
   private notice = document.createElement("div");
+  private noticeKey?: string;
   private dismissed?: number;
   private fullscreen?: HTMLTrackElement;
   private cue?: VTTCue;
@@ -37,7 +38,7 @@ export class CaptionLayer {
       :host([hidden]),span:empty{display:none!important}
       span{display:block;margin:3px auto;padding:0 .3em;width:fit-content;max-width:100%;
         box-sizing:border-box;text-shadow:0 1px 2px #000,0 0 4px #000e,0 0 12px #0008;
-        background:rgb(0 0 0 / calc(var(--folio-opacity) * .55));border-radius:.18em;
+        background:rgb(17 15 13 / var(--folio-opacity,.8));border-radius:.18em;
         text-wrap:balance;overflow-wrap:anywhere;white-space:pre-line}
       .original{font-size:.82em;color:#f2f2f0;font-weight:500}
       .translation{font-size:1.1em;font-weight:600;letter-spacing:.02em}
@@ -138,19 +139,35 @@ export class CaptionLayer {
     this.show(video, line, this.translation.textContent ?? "");
   }
   // A closed popup must not leave the viewer guessing through a silent intro.
-  hint(video: HTMLVideoElement, message: string) {
+  hint(video: HTMLVideoElement, message: string, choose?: () => void) {
     const root = document.fullscreenElement ?? document.documentElement;
     if (root === video || !message) return this.clearHint();
-    if (this.notice.textContent !== message) {
+    const key = message + (choose ? " / source" : "");
+    if (key !== this.noticeKey) {
+      this.noticeKey = key;
       this.notice.dataset.folioUi = "caption-status";
       this.notice.setAttribute("role", "status");
       this.notice.textContent = message;
       this.notice.style.cssText = `all:initial;position:fixed!important;pointer-events:none!important;
         z-index:2147483645;transform:translateX(-50%);box-sizing:border-box;text-align:center;
         background:#111d;color:white;font:14px/1.5 system-ui;padding:6px 12px;border-radius:6px`;
+      if (choose) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "选原文";
+        button.title = "打开 YouTube 的语言选项";
+        button.style.cssText = `font:inherit;font-weight:600;color:#182034;background:#f4f6ff;
+          border:0;border-radius:5px;margin-left:10px;padding:4px 10px;pointer-events:auto;cursor:pointer`;
+        button.onclick = event => {
+          if (!event.isTrusted || document.hidden || !this.notice.contains(button)) return;
+          event.stopPropagation();
+          choose();
+        };
+        this.notice.append(button);
+      }
       root.append(this.notice);
       clearTimeout(this.dismissed);
-      this.dismissed = window.setTimeout(() => this.notice.remove(), 5000);
+      this.dismissed = window.setTimeout(() => this.notice.remove(), choose ? 9000 : 5000);
     }
     this.moveHint(video);
   }
@@ -163,7 +180,8 @@ export class CaptionLayer {
     this.notice.style.top = r.top + Math.min(r.height * .12, 48) + "px";
   }
 
-  clearHint() {
+  clearHint(reset = false) {
+    if (reset) this.noticeKey = undefined;
     clearTimeout(this.dismissed);
     if (this.notice.isConnected) this.notice.remove();
   }

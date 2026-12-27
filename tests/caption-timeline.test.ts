@@ -1,10 +1,35 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {JSDOM} from "jsdom";
-import {jsonTimeline, localTimeline, phrases, trackLimit} from "../src/extension/page/caption-timeline.js";
+import {chineseSource, sameTrackLanguage} from "../src/extension/page/youtube-language.js";
+import {CaptionTimeline, jsonTimeline, localTimeline, phrases, trackLimit} from "../src/extension/page/caption-timeline.js";
 import {segments,transcriptTimeline} from "../src/extension/page/transcript.js";
 import {watchLink} from "../src/extension/video-resume.js";
 import {sameVideoPage,trackAsset} from "../src/extension/page/player-track.js";
+
+test("YouTube · explicit track language covers short names without merging the two Chinese scripts", () => {
+  const timed = [{start:0, end:1, text:"Sam"}];
+  const track = (lang: string) => new CaptionTimeline("youtube", timed, lang);
+  for (const code of ["zh-CN", "zh-Hans", "zh-hans-SG"]) {
+    assert(sameTrackLanguage(track(code), "zh-CN"));
+    assert(!sameTrackLanguage(track(code), "zh-TW"));
+  }
+  for (const code of ["zh-TW", "zh-Hant", "zh-Hant-HK"]) {
+    assert(sameTrackLanguage(track(code), "zh-TW"));
+    assert(!sameTrackLanguage(track(code), "zh-CN"));
+  }
+  assert(sameTrackLanguage(track("en-US"), "en"));
+  assert(!sameTrackLanguage(track("zh"), "zh-CN"));
+  assert(!sameTrackLanguage(track("fr"), "en"));
+  assert(!sameTrackLanguage(new CaptionTimeline("file", timed, "en"), "en"));
+  assert(!sameTrackLanguage(undefined, "zh-CN"));
+  const transcript = (text: string) => new CaptionTimeline("transcript", [{start:0,end:2,text}]);
+  assert(chineseSource(transcript("聽說，這個問題仍舊沒有得到解決。"),"zh-CN"));
+  assert(!chineseSource(transcript("今日は新しい言語について話します。"),"zh-CN"));
+  assert(!chineseSource(transcript("42…"),"zh-CN"));
+  assert(!chineseSource(transcript("This is an introduction."),"zh-CN"));
+  assert(!chineseSource(transcript("这是我们的第一堂课。"),"fr"));
+});
 
 test("video identity · allow time links, stop on another video, episode, origin or unknown page", () => {
   const yt = new URL("https://www.youtube.com/watch?v=abc");

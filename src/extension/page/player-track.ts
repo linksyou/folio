@@ -63,6 +63,7 @@ export class PlayerTrack {
   private readonly seen = new Set<string>();
   private track?: CaptionTimeline;
   private loading?: AbortController;
+  private unavailableLanguage?: string;
   private loadedPanel?: Element;
   private panelObserver?: MutationObserver;
   private nextCheck = 0;
@@ -90,6 +91,10 @@ export class PlayerTrack {
   get opening() { return !this.track && this.opener.pending; }
   get canOpenTranscript() { return this.canOpen && !this.track && !this.opening; }
   get current() { return this.track; }
+  get missingForeignTrack() {
+    return this.track?.source === "transcript" && !!this.ccEnabled && !!this.unavailableLanguage &&
+      !/^zh(?:-|$)/iu.test(this.unavailableLanguage);
+  }
   get ccEnabled() {
     if (this.site !== "youtube") return;
     const state = this.video.closest(".html5-video-player")?.querySelector(".ytp-subtitles-button")?.ariaPressed;
@@ -128,6 +133,7 @@ export class PlayerTrack {
     if (asset.site === "youtube" && !this.ccEnabled) return;
     this.seen.add(entry.name);
     this.newest = entry.startTime;
+    this.unavailableLanguage = undefined;
     this.loading?.abort();
     if (this.track?.source === "youtube" && this.track.language !== asset.language) {
       // A newly selected language must not use predictions from the old
@@ -144,13 +150,20 @@ export class PlayerTrack {
         if (!timeline) return;
         this.track = timeline;
         this.refresh();
-      }).catch(() => { /* Cookie-only, rate-limited or unavailable. Stay on visible text. */ });
+      }).catch(() => { /* Continue with the player's visible words. */ })
+      .finally(() => {
+        if (request.signal.aborted || asset.site !== "youtube" || !this.live() || !this.active ||
+            !this.ccEnabled || this.track?.source === "youtube") return;
+        this.unavailableLanguage = asset.language;
+        this.refresh();
+      });
   }
 
   select(file?: CaptionTimeline) {
     this.loading?.abort();
     this.opener.cancel();
     this.track = file;
+    this.unavailableLanguage = undefined;
     this.panelObserver?.disconnect();
     this.loadedPanel = undefined;
     this.nextCheck = 0;
@@ -160,6 +173,7 @@ export class PlayerTrack {
     if (this.track?.source === "file" || !this.live()) return;
     if (this.loginRequired) this.track = undefined;
     if (this.site !== "youtube") return;
+    if (this.ccEnabled === false) this.unavailableLanguage = undefined;
     if (this.track?.source === "youtube") {
       // A player rebuild can briefly remove the button. Only an explicit
       // off state retires this selected track.

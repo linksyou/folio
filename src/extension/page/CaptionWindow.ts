@@ -3,6 +3,7 @@ import { contextFor } from "../../shared/translation-context.js";
 import type { CaptionBuffer, TimedCaption } from "./CaptionBuffer.js";
 import type { CaptionTimeline } from "./caption-timeline.js";
 import type { NativeCaptions } from "./native-captions.js";
+import { sameTrackLanguage } from "./youtube-language.js";
 import { isAlreadyTargetLanguage } from "./language.js";
 
 /** Use the source clock, not whichever translation finished last. A seek,
@@ -23,7 +24,7 @@ export class CaptionWindow {
   }
 
   private eligible(text: string, track?: CaptionTimeline) {
-    return /\p{L}/u.test(text) && !isAlreadyTargetLanguage(text, this.target, track?.language ?? this.native.track?.language);
+    return !sameTrackLanguage(track, this.target) && /\p{L}/u.test(text) && !isAlreadyTargetLanguage(text, this.target, track?.language ?? this.native.track?.language);
   }
 
   context(line: { start?: number }, track?: CaptionTimeline) {
@@ -45,7 +46,7 @@ export class CaptionWindow {
   }
 
   forecast(video: HTMLVideoElement, track?: CaptionTimeline) {
-    if (this.buffer.busy || performance.now() < this.after) return;
+    if (this.buffer.busy || performance.now() < this.after || sameTrackLanguage(track, this.target)) return;
     const at = video.currentTime;
     const until = at + Math.min(30, 12 * Math.max(1, video.playbackRate));
     const index = track?.next(at) ?? 0;

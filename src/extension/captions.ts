@@ -38,6 +38,7 @@ if (!scope.__folioCaptions) {
     if (message.action === "stop") stop();
     if (player && message.url === location.href) {
       if (message.action === "transcript") player.useTranscript();
+      if (message.action === "source") player.chooseSource();
       if (message.action === "detach") player.setTrack();
       if (message.action === "attach") {
         try { player.setTrack(localTimeline(message.text,message.format)); }

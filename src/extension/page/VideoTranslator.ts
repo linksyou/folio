@@ -11,6 +11,7 @@ import { isAlreadyTargetLanguage } from "./language.js";
 import { LANGUAGES, type TargetLanguage } from "../../shared/languages.js";
 import { NativeCaptions, pickVideo } from "./native-captions.js";
 import { PlaybackRecovery, clock } from "./PlaybackRecovery.js";
+import { chineseSource, hasLanguageMenu, openLanguageMenu, sameTrackLanguage } from "./youtube-language.js";
 import { PlayerTrack, playerSite, sameVideoPage } from "./player-track.js";
 import type { CaptionTimeline, Cue } from "./caption-timeline.js";
 
@@ -33,6 +34,8 @@ export class VideoTranslator {
   private readonly url = new URL(location.href);
   private triedTranscript = false;
   private ccEnabled?: boolean;
+  private targetTrack = false;
+  private chineseTrack = false;
   private lastPlayed = 0;
   private recovery?: PlaybackRecovery;
   private source?: string;
@@ -62,6 +65,10 @@ export class VideoTranslator {
 
   setBilingual(bilingual: boolean) {
     this.layer.setBilingual(bilingual, this.video, this.current);
+    if (this.targetTrack && this.video) {
+      if (bilingual) this.suggestSource(this.video);
+      else this.layer.clearHint(true);
+    }
   }
 
   start() {
@@ -81,10 +88,32 @@ export class VideoTranslator {
   status(): VideoStatus {
     if (this.stopped) return { ...this.state };
     const track = this.timeline?.source ?? (this.native.track ? "native" : this.current?.element ? "live" : undefined);
-    return { ...this.state, track, hasVideo:!!this.video,
-      canOpenTranscript:this.media?.canOpenTranscript,
+    return { ...this.state, track, hasVideo:!!this.video, message:this.sourceWarning() ?? this.state.message,
+      canOpenTranscript:this.media?.canOpenTranscript, canChooseSource:this.canChooseSource(),
       cueCount:this.timeline?.cues.length ?? this.native.track?.cues?.length ?? 0 };
   }
+  private sourceWarning() {
+    if (this.chineseTrack && this.media?.active && this.media.missingForeignTrack &&
+        !this.current?.native && !document.hidden) return "未读到所选字幕，仍显示中文文稿";
+  }
+
+  private canChooseSource() {
+    return this.targetTrack && !this.stopped && !document.hidden && !!this.video &&
+      !!this.media?.active && sameVideoPage(this.url, location.href) &&
+      hasLanguageMenu(this.video, this.timeline?.source === "transcript");
+  }
+
+  chooseSource() {
+    const video = this.video;
+    if (!video || !this.canChooseSource() || pickVideo() !== video) return;
+    this.layer.clearHint();
+    const track = this.timeline;
+    if (!openLanguageMenu(video, track?.source === "transcript",
+        () => track === this.timeline && video === this.video && this.canChooseSource())) {
+      this.layer.hint(video, "在 YouTube「设置 → 字幕」选原文语言");
+    }
+  }
+
   useTranscript() {
     this.triedTranscript = true;
     return this.media?.open();
@@ -114,6 +143,8 @@ export class VideoTranslator {
     this.followingSeek = false;
     this.native.detach();
     this.timeline = this.media = undefined;
+    this.chineseTrack = false;
+    this.targetTrack = false;
     this.video = undefined;
     this.resetLine();
     this.buffer.clear();
@@ -177,6 +208,9 @@ export class VideoTranslator {
     const trackChanged = this.native.sync(video);
     if (trackChanged || this.timeline !== this.media?.current) {
       this.timeline = this.media?.current;
+      this.chineseTrack = chineseSource(this.timeline, this.target);
+      this.targetTrack = this.chineseTrack;
+      this.layer.clearHint(true);
       this.resetLine();
       this.buffer.clear();
       this.lookahead.reset();
@@ -285,14 +319,21 @@ export class VideoTranslator {
     this.state.state = "active";
     if (line.text === this.current?.text && line.start === this.current.start && line.native === this.current.native) {
       this.current.element = line.element;
+      if (this.sourceWarning()) this.suggestSource(video);
       this.reposition();
       if (!video.paused && line.start !== undefined) this.prefetch(video);
       return;
     }
-    this.layer.clearHint();
+    const speech = line.text.length <= 4_000 && /\p{L}/u.test(line.text);
+    const matches = speech && ((line.start !== undefined && sameTrackLanguage(this.timeline, this.target)) ||
+      isAlreadyTargetLanguage(line.text, this.target, line.element?.closest("[lang]")?.getAttribute("lang") ??
+        this.timeline?.language ?? this.native.track?.language));
     this.lookahead.leave(this.current);
     this.resetLine(true);
     this.current = line;
+    this.targetTrack = (matches || this.chineseTrack && line.start !== undefined) && this.timeline?.source !== "file" && playerSite(this.url) === "youtube";
+    if (this.targetTrack) this.suggestSource(video);
+    else this.layer.clearHint();
     this.state.message = "";
     const cached = this.buffer.get(line);
     this.layer.show(video, line, cached ?? "");
@@ -302,14 +343,10 @@ export class VideoTranslator {
       this.record(0, true);
     } else if (line.text.length > 4_000) {
       this.state.message = "字幕过长";
-    } else if (!/\p{L}/u.test(line.text)) {
+    } else if (!speech) {
       this.state.message = "等待对白";
-    } else if (isAlreadyTargetLanguage(line.text, this.target, line.element?.closest("[lang]")?.getAttribute("lang") ?? this.timeline?.language ?? this.native.track?.language)) {
+    } else if (matches) {
       this.state.message = "已是" + LANGUAGES[this.target].label;
-      if (this.layer.bilingual && playerSite(this.url) === "youtube" && this.timeline?.source !== "file") {
-        const where = this.timeline?.source === "transcript" && !line.element ? "文稿下方" : "播放器「设置 → 字幕」";
-        this.layer.hint(video, this.state.message + "，看双语请在" + where + "选原声语言");
-      }
     } else {
       this.state.encountered = (this.state.encountered ?? 0) + 1;
       if (!this.state.shown) this.state.message = "翻译中…";
@@ -332,7 +369,8 @@ export class VideoTranslator {
     if (signal.aborted || !this.interrupted()) return "";
     const ready = this.buffer.get(cue);
     if (ready) return ready;
-    if (!/\p{L}/u.test(cue.text) || isAlreadyTargetLanguage(cue.text,this.target,this.timeline?.language)) return "";
+    if (!/\p{L}/u.test(cue.text) || sameTrackLanguage(this.timeline, this.target) ||
+        isAlreadyTargetLanguage(cue.text,this.target,this.timeline?.language)) return "";
     const [value] = await this.session.translate([{id:"1",text:cue.text}],"visible",undefined,signal,
       this.lookahead.context(cue,this.timeline));
     if (signal.aborted || !this.interrupted()) return "";
@@ -340,7 +378,17 @@ export class VideoTranslator {
     return value.text;
   }
 
+  private suggestSource(video: HTMLVideoElement) {
+    if (!this.layer.bilingual) return;
+    const warning = this.sourceWarning();
+    if (warning) return this.layer.hint(video, warning + "，可在 Folio 载入字幕");
+    const description = this.chineseTrack ? "当前是中文字幕" : "字幕已是" + LANGUAGES[this.target].label;
+    if (this.canChooseSource()) this.layer.hint(video, description, () => this.chooseSource());
+    else this.layer.hint(video, description + "，看双语请在 YouTube 选原声语言");
+  }
+
   private explainWait(video: HTMLVideoElement, hasSource: boolean) {
+    if (this.targetTrack) return this.suggestSource(video);
     if (hasSource) {
       const next = this.timeline?.cues[this.timeline.next(video.currentTime)]?.start;
       if (!this.state.encountered && next && next > video.currentTime + 2) {
