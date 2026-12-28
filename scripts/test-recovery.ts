@@ -47,6 +47,7 @@ try {
   const popup = await context.newPage();
   popup.on("pageerror", error => errors.push(error.message));
   async function reopen() {
+    await article.bringToFront();
     await popup.goto(`chrome-extension://${id}/popup.html`);
     await article.bringToFront();
   }
@@ -84,27 +85,85 @@ try {
     await article.goto("https://folio.test/article");
     await article.bringToFront();
   }
-  // Partial failure, state across reopening, dismiss and explicit retry.
-  await configure("partial");
+  const trigger = controls.locator(".trigger");
+  const quiet = async () => {
+    assert.equal(await controls.locator(".badge,.progress").count(), 0);
+    assert.equal(await popup.locator("#progress-text").count(), 0);
+    const visible = [await controls.locator('[role="status"]').textContent(),
+      await panel.isVisible() ? await panel.innerText() : "", await popup.locator(".panel").innerText()].join(" ");
+    assert.doesNotMatch(visible, /段失败|重试|尚未译出|翻译受阻|网络连接失败|\d+\s*段|\d+\s*\/\s*\d+|secret-fixture/);
+  };
   await popup.evaluate(() => chrome.runtime.sendMessage({ type: "cache.set", enabled: false }));
+  // Lose only the last paragraph twice. Nobody clicks a retry control.
+  await configure("success");
+  await worker.evaluate(() => Object.assign(nativeFixture, {failText:"Fourth", failuresLeft:2}));
+  await article.locator("input").fill("Reader keeps editing here");
+  assert((await action("start")).ok);
+  await waitState(s => s.completed === 3 && s.status === "running");
+  await popup.waitForFunction(() => document.querySelector("#start")?.textContent === "停止翻译");
+  await quiet();
+  await article.screenshot({ path: resolve(output, "automatic-wait.png") });
+  const early = await article.locator('[data-folio="translation"]').elementHandles();
+  await popup.locator(".panel").screenshot({ path: resolve(output, "automatic-popup.png") });
+  assert.equal((await waitStatus("completed")).completed, 4);
+  const calls = await worker.evaluate(() => nativeFixture.calls.map(line => line.split(" ")[0]));
+  assert.deepEqual(calls.sort(), ["First","Fourth","Fourth","Fourth","Second","Third"]);
+  for (const el of early) assert(await el.evaluate(node => node.isConnected));
+  assert.equal(await article.evaluate(() => document.activeElement?.tagName), "INPUT");
+  assert(await panel.isHidden());
+  await quiet();
+  await article.screenshot({ path: resolve(output, "automatic-done.png") });
+  observations.push({scenario:"automatic-recovery", calls, retained:early.length, unobtrusive:true});
+  // Stop during the first backoff. No queued retry may outlive the job.
+  await fresh("success");
+  await worker.evaluate(() => { nativeFixture.failuresLeft = 2; });
+  await action("start");
+  await waitState(s => s.completed === 3 && s.status === "running");
+  await action("stop");
+  const stoppedAt = await worker.evaluate(() => nativeFixture.calls.length);
+  await article.waitForTimeout(550);
+  assert.equal(await worker.evaluate(() => nativeFixture.calls.length), stoppedAt);
+  assert.equal((await state()).completed, 3);
+  await worker.evaluate(() => { nativeFixture.failuresLeft = 0; nativeFixture.failText = ""; });
+  observations.push({scenario:"stop-in-backoff", retained:3, lateRequests:0});
+  // Avoid burning the last attempt while the browser reports it is offline.
+  await fresh("success");
+  await worker.evaluate(() => Object.assign(nativeFixture, {failText:"Fourth",failuresLeft:2}));
+  const prior = await worker.evaluate(() => nativeFixture.calls.length);
+  await context.setOffline(true);
+  try {
+    await action("start");
+    await waitState(s => s.completed === 3);
+    await article.waitForTimeout(2100);
+    assert.equal((await state()).status, "running");
+    assert.equal(await worker.evaluate(() => nativeFixture.calls.length), prior + 5);
+    await quiet();
+  } finally {
+    await context.setOffline(false);
+  }
+  await waitStatus("completed");
+  assert.equal(await worker.evaluate(() => nativeFixture.calls.length), prior + 6);
+  observations.push({scenario:"automatic-on-reconnect", retained:3, lastAttemptAfterOnline:true});
+  // A permanently invalid single result stays human-readable after the retry limit.
+  await fresh("partial");
   await article.locator("input").fill("Reader keeps editing here");
   assert((await action("start")).ok);
   const partial = await waitStatus("partial");
   assert.deepEqual([partial.completed, partial.failed, partial.total], [3, 1, 4]);
-  assert.equal(partial.error?.code, "NETWORK_ERROR");
+  assert.equal(partial.error?.code, "INVALID_RESPONSE");
   assert(await panel.isHidden(), "a single failed paragraph must not cover the article");
   assert.equal(await article.evaluate(() => document.activeElement?.tagName), "INPUT", "automatic feedback stole focus");
   assert.equal(await article.locator("input").inputValue(), "Reader keeps editing here");
   await article.screenshot({ path: resolve(output, "partial-page.png") });
   await reopen();
-  await popup.waitForFunction(() => document.querySelector("#start")?.textContent === "重试 1 段");
+  await popup.waitForFunction(() => document.querySelector("#start")?.textContent === "继续翻译");
   await popup.locator(".panel").screenshot({ path: resolve(output, "partial-popup.png") });
-  await controls.locator(".badge").click();
-  assert.equal(await primary.textContent(), "重试 1 段");
+  await trigger.click();
+  assert.equal(await primary.textContent(), "继续翻译");
   await panel.getByRole("button", { name: "关闭翻译面板" }).click();
   assert(await panel.isHidden());
-  assert.match(await controls.locator(".badge").innerText(), /1 段失败/);
-  await controls.locator(".badge").focus();
+  await quiet();
+  await trigger.focus();
   await article.keyboard.press("Enter");
   assert(await panel.isVisible());
   const before = await worker.evaluate(() => nativeFixture.calls.length);
@@ -141,17 +200,21 @@ try {
   assert(await controls.locator(".badge").isHidden());
   observations.push({ scenario: "dynamic-and-restore", completed: 5 });
   // Total failure and keyboard close, theme/viewport checks.
-  await fresh("all");
+  await fresh("error:INVALID_RESPONSE");
   await action("start");
   const failed = await waitStatus("failed");
   assert.equal(failed.completed, 0);
   assert.equal(failed.failed, 4);
   assert(!failed.message.includes("翻译完成"));
-  assert.equal(await primary.textContent(), "重试 4 段");
-  assert(await panel.locator('[data-action="restore"]').isHidden());
+  assert(await panel.isHidden());
+  await trigger.click();
+  await quiet();
+  assert.equal(await primary.textContent(), "翻译此页");
+  assert(await panel.locator('[data-action="restore"]').isHidden(), "no redundant reset next to original text");
   await article.screenshot({ path: resolve(output, "all-failed-page.png") });
   await reopen();
-  await popup.waitForFunction(() => document.querySelector("#start")?.textContent === "重试 4 段");
+  await popup.waitForFunction(() => document.querySelector("#start")?.textContent === "翻译此页");
+  assert(await popup.locator("#restore").isHidden());
   await popup.locator(".panel").screenshot({ path: resolve(output, "all-failed-popup.png") });
   for (const colorScheme of ["light", "dark"] as const) {
     await article.emulateMedia({ colorScheme, reducedMotion: "reduce" });
@@ -172,7 +235,8 @@ try {
     assert.equal(await trigger.evaluate(el => getComputedStyle(el, "::before").width), "18px");
     await trigger.hover();
     assert.deepEqual(await trigger.boundingBox(), docked, "hover may not slide the tab over the text");
-    await primary.focus();
+    await panel.locator(".close").press("Tab");
+    assert(await primary.evaluate(el => el === (el.getRootNode() as ShadowRoot).activeElement));
     assert.equal(await primary.evaluate(el => getComputedStyle(el).outlineStyle), "solid");
     assert.equal(await controls.locator(".trigger").evaluate(el => getComputedStyle(el).transitionDuration), "0s");
     await article.screenshot({ path: resolve(output, `narrow-${colorScheme}.png`) });
@@ -281,10 +345,9 @@ try {
   await action("start");
   await waitStatus("running");
   await worker.evaluate(() => nativeFixture.disconnect());
-  assert.equal((await waitStatus("paused")).error?.code, "HOST_UNAVAILABLE");
-  await configure("success");
-  await panel.locator('[data-action="retry"]').click();
   await waitStatus("completed");
+  assert(await panel.isHidden());
+  await quiet();
   await article.waitForTimeout(450);
   assert.equal(await article.locator('[data-folio="translation"]').count(), 4);
   observations.push({ scenario: "native-port-disconnect-and-reconnect", completed: 4 });
@@ -293,7 +356,7 @@ try {
   await action("start");
   await waitStatus("partial");
   assert(await panel.isHidden());
-  await controls.locator(".badge").click();
+  await trigger.click();
   await configure("success", 400);
   await action("retry");
   await waitStatus("running");

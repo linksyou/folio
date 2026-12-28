@@ -75,8 +75,8 @@ test("an incomplete retry never commits a partial result or changes another pass
       },
     },{completed,retrySingles:true,retryMath:new Set([0]),only:0,current:()=>active,visible:new Set([0]),
       update(index,_value,state){assert.equal(index,0);states.push(state);}});
-    assert.deepEqual(calls,cancel?[phrases[0]]:phrases);
+    assert.deepEqual(calls,cancel?[phrases[0]]:[...phrases, phrases[1]]);
     assert.deepEqual([...completed],[[1,"已校订。"]]);
-    assert.deepEqual(states,cancel?[]:["preview","preview","failed"]);
+    assert.deepEqual(states,cancel?[]:["preview","preview","preview","failed"]);
   }
 });

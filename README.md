@@ -10,7 +10,9 @@
 
 文件默认上下双语阅读。校对时点查找旁的分栏图标，左边看原文，右边改译文。再点一次就回到上下。切换时保留当前段和正在编辑的文字，无需重新翻译。
 
-本地 0.4.4 包含[视频字幕修复](docs/READING.md#字幕)。在 YouTube 观看页打开「字幕」，可以关闭弹窗继续看。若 YouTube 自动选了中文，点「选原文」切回视频原声语言。上面的 GitHub 下载仍为 0.4.2。
+本地 0.4.5 会[自动补译](docs/FAILURE-RECOVERY.md)。网页和文件里不再显示工作队列、失败段数或重试按钮。短暂断网后，Folio 会继续处理未完成的内容。点停止可以取消等待，已经译好的内容会保留。
+
+本版也包含[视频字幕修复](docs/READING.md#字幕)。在 YouTube 观看页打开「字幕」，可以关闭弹窗继续看。若 YouTube 自动选了中文，点「选原文」切回视频原声语言。上面的 GitHub 下载仍为 0.4.2。
 
 ## 安装
 
@@ -82,7 +84,7 @@ npm run test:layout
 npm run test:installed
 # 可选。指向从 3db4bee 构建的 0.2.0 目录，在临时 Chrome 配置里验证升级和切回。
 FOLIO_UPGRADE_BASE=/path/to/folio-0.2.0/dist npm run test:upgrade
-# 加 FOLIO_UPGRADE_PREVIOUS=/path/to/folio-0.4.2/dist 可再验证从上一版升级。
+# 加 FOLIO_UPGRADE_PREVIOUS=/path/to/folio-0.4.4/dist 可再验证从上一版升级。
 npm run test:terms
 npm run test:native
 npm run test:loopback

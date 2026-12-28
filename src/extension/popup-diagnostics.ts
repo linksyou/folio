@@ -40,8 +40,7 @@ export function diagnosticsPanel(notify: (message:string) => void) {
       const first = clickToFirstVisible.ms !== null
         ? `点击到首段 ${duration(clickToFirstVisible)} · 到首屏 ${duration(clickToFirstScreen)}`
         : `首段 ${initial ? duration(initial.firstVisible) : "未记录"} · 首屏完成 ${duration(firstScreen)}`;
-      const count = report.coverage.totalRequests;
-      announce(metrics, first + (count === null ? "" : ` · ${count} 次请求`));
+      announce(metrics, first);
       metrics.hidden = false;
     } catch { if (revision === metricsRevision) metrics.hidden = true; }
   }

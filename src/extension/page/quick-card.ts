@@ -133,7 +133,7 @@ export function quickCard(doc: Document, source: QuickSource, options: {
     result.textContent = text;
     result.lang = target;
   }
-  function edit(draft: Draft, retry: boolean) {
+  function edit(draft: Draft) {
     const input = doc.createElement("textarea");
     input.value = wording(draft);
     input.setAttribute("aria-label","修改译文");
@@ -141,7 +141,7 @@ export function quickCard(doc: Document, source: QuickSource, options: {
     input.autocomplete = "off";
     input.dir = "auto";
     input.lang = draft.target;
-    const cancel = () => present(draft,retry);
+    const cancel = () => present(draft);
     const save = () => {
       if (!input.value.trim()) return;
       draft.edit = input.value === draft.text ? undefined : input.value;
@@ -182,7 +182,7 @@ export function quickCard(doc: Document, source: QuickSource, options: {
     };
     input.focus({preventScroll:true});
   }
-  function present(draft: Draft, retry = false) {
+  function present(draft: Draft) {
     const refocus = !!cancelEdit || doc.activeElement === host;
     if (cancelEdit) box.replaceChildren(bar,result);
     cancelEdit = undefined;
@@ -192,11 +192,8 @@ export function quickCard(doc: Document, source: QuickSource, options: {
     bar.replaceChildren(label,close);
     // An ambiguous word often only becomes apparent after reading it.
     // Don't discard a correction or a comparison when changing the range.
-    if (resize && !draft.edit && !second && !retry) close.before(resize);
-    if (retry) {
-      label.textContent = "精译未完成";
-      close.before(button("重试","重新精译",()=>request(true)));
-    } else if (!second) {
+    if (resize && !draft.edit && !second) close.before(resize);
+    if (!second) {
       close.before(button("精译","重新精译",()=>request(true)));
     } else if (first && (wording(first) !== wording(second) || first.target !== second.target || first.edit || second.edit)) {
       const showFirst = draft === second;
@@ -204,7 +201,7 @@ export function quickCard(doc: Document, source: QuickSource, options: {
       const name = showFirst ? "初译" : "精译";
       close.before(button(name,"查看" + name,()=>present(other)));
     }
-    const editButton = button("","修改译文",()=>edit(draft,retry));
+    const editButton = button("","修改译文",()=>edit(draft));
     editButton.append(icon(doc,"m16 4 4 4M4 20l4.6-1L21 6.6 17.4 3 5 15.4 4 20Z"));
     close.before(editButton,button("复制","复制译文",b => void copy(b,text)));
     const replace = source.replace;
@@ -221,16 +218,16 @@ export function quickCard(doc: Document, source: QuickSource, options: {
     present(draft);
   }
   function failed(error: unknown) {
-    if (first) return present(first,true);
+    if (first) return present(first);
     label.textContent = "Folio";
     const reason = pageError(publicError(error));
-    result.textContent = reason.message;
     const action = settingsAction(reason);
-    if (action) close.before(button(action,action,() => {
+    if (!action) return dismiss();
+    result.textContent = reason.message;
+    close.before(button(action,action,() => {
       void openSettings().catch(() => { label.textContent = "请刷新页面"; });
     }));
     result.removeAttribute("aria-busy");
-    close.before(button("重试","重新翻译",()=>request(false)));
   }
   box.append(button("译", "翻译选文　"+shortcut, () => request(false)));
   if (resize) box.append(resize);

@@ -27,7 +27,7 @@ html, .popup { width: 360px; min-width: 360px; }
   color: var(--on-action); background: var(--action); border: 0; border-radius: 12px;
   font: 600 15px/1.3 var(--text); text-align: left; letter-spacing: 0; white-space: nowrap;
 }
-#start.long, #start[data-action="retry"], #start.long[data-action="retry"] { font-size: 15px; letter-spacing: 0; }
+#start.long { font-size: 15px; letter-spacing: 0; }
 #start:disabled { background: var(--wash); color: var(--muted); }
 #start:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .direction {
@@ -36,11 +36,10 @@ html, .popup { width: 360px; min-width: 360px; }
 }
 #start + .direction { color: var(--on-action); }
 #start:disabled + .direction { color: var(--muted); opacity: .7; }
-#start:is([data-action=stop],[data-action=restore],[data-action=retry],[data-action=settings]) + .direction .forward,
+#start:is([data-action=stop],[data-action=restore],[data-action=settings]) + .direction .forward,
 .direction :not(.forward) { display: none; }
 #start[data-action=stop] + .direction .halt,
 #start[data-action=restore] + .direction .undo,
-#start[data-action=retry] + .direction .retry,
 #start[data-action=settings] + .direction .open { display: inline; }
 #start:enabled:active { transform: none; }
 #start:enabled:active + .direction { transform: scale(.94); }
@@ -57,7 +56,6 @@ html, .popup { width: 360px; min-width: 360px; }
 .meter span { display: block; width: 100%; height: 100%; background: var(--accent); transform-origin: left; transition: transform .17s var(--ease); }
 .feedback { flex-wrap: wrap; column-gap: 8px; color: var(--muted); font-size: 12.5px; }
 .feedback:has(>p:not([hidden]):not(:empty), .recovery button:not([hidden])) { margin-top: 8px; }
-#progress-text { font-variant-numeric: tabular-nums; font-size: 12.5px; }
 .recovery { gap: 5px; margin-left: auto; }
 .recovery button { padding: 3px 6px; border: none; min-height: 34px; background: transparent; color: var(--accent); font-size: 12.5px; }
 #error { font-size: 13px; margin: 9px 0 -1px; padding: 8px 10px; }

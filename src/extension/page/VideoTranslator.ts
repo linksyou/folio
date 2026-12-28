@@ -1,3 +1,4 @@
+import { retryTranslation } from "../translation-retry.js";
 import { observeCaptions } from "../caption-style.js";
 import { CaptionWindow } from "./CaptionWindow.js";
 import { pageError } from "../../shared/page-feedback.js";
@@ -379,8 +380,9 @@ export class VideoTranslator {
     if (ready) return ready;
     if (!/\p{L}/u.test(cue.text) || sameTrackLanguage(this.timeline, this.target) ||
         isAlreadyTargetLanguage(cue.text,this.target,this.timeline?.language)) return "";
-    const [value] = await this.session.translate([{id:"1",text:cue.text}],"visible",undefined,signal,
-      this.lookahead.context(cue,this.timeline));
+    const [value] = await retryTranslation(() => this.session.translate(
+      [{id:"1",text:cue.text}],"visible",undefined,signal,this.lookahead.context(cue,this.timeline)),
+      () => !!this.interrupted(), signal);
     if (signal.aborted || !this.interrupted()) return "";
     this.buffer.remember(cue,value.text);
     return value.text;
@@ -454,9 +456,11 @@ export class VideoTranslator {
         if (!result && first !== undefined) this.layer.show(video, line, "");
       }
       if (!result) {
-        const [value] = await this.session.translate([{ id: "1", text: line.text }], "visible", partial => {
-          if (partial[0]?.text) paint(partial[0].text);
-        }, controller.signal, this.lookahead.context(line, this.timeline));
+        const active = () => this.isCurrent(video, line) && video.isConnected && !video.seeking && !!this.media?.active;
+        const [value] = await retryTranslation(() => this.session.translate(
+          [{ id: "1", text: line.text }], "visible", partial => {
+            if (partial[0]?.text) paint(partial[0].text);
+          }, controller.signal, this.lookahead.context(line, this.timeline)), active, controller.signal, true);
         if (!this.isCurrent(video, line)) return;
         result = value.text;
         this.buffer.remember(line, result);
@@ -475,8 +479,7 @@ export class VideoTranslator {
       // original, discard any unverified draft, and advance normally.
       const lost = feedback.code === "NATIVE_DISCONNECTED" || feedback.code === "HOST_UNAVAILABLE";
       if (lost && !this.reconnecting) {
-        // The host can also exit mid-request. Retry only on the next
-        // visible cue, never resubmit the interrupted line in a loop.
+        // A failed reconnect must not start a retry loop on a paused cue.
         this.reconnecting = true;
         this.buffer.cancel();
       } else if (!["INVALID_RESPONSE", "UNTRANSLATED", "INCOMPLETE_RESPONSE", "VALUE_CHANGED",
@@ -487,7 +490,7 @@ export class VideoTranslator {
       this.layer.show(video, line, "");
       this.followingSeek = false;
       this.state.missed = (this.state.missed ?? 0) + 1;
-      this.state.message = "此句保留原文";
+      this.state.message = "";
     }
   }
 

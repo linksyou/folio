@@ -1,29 +1,15 @@
+import { isConnectionError } from "../translation-retry.js";
 import { holdPosition } from "./reading-position.js";
 import { PageRequests, type TranslationTransport } from "./PageRequests.js";
 import type { PageSchedule } from "../../shared/protocol.js";
 import { validParallelism } from "../../shared/capacity.js";
-import { pageError } from "../../shared/page-feedback.js";
+import { pageError, settingsAction } from "../../shared/page-feedback.js";
 import { RenderBudget } from "../render-budget.js";
 import type { RetainedOutput } from "./RetainedOutput.js";
 import { DispatchGroup } from "./DispatchGroup.js";
 import { chooseBatch, visibleOrder, type PageBlock, type Batch } from "./batches.js";
 import type { PageSession } from "./PageSession.js";
 import type { PageOutput } from "./PageOutput.js";
-
-const PAUSE_ERROR_CODES = new Set([
-  "AUTH_REQUIRED",
-  "AUTH_EXPIRED",
-  "NEEDS_LOGIN",
-  "PLAN_DISABLED",
-  "LIMIT_REACHED",
-  "UNAUTHORIZED",
-  "ACCESS_DENIED",
-  "LOCAL_ACCESS_REQUIRED",
-  "INVALID_CONFIG",
-  "CONFIG_REQUIRED",
-  "HOST_UNAVAILABLE",
-  "NATIVE_DISCONNECTED",
-]);
 
 /** Schedules viewport reads, dispatches from the live window and aborts stale requests. */
 export class PageScheduler {
@@ -240,7 +226,7 @@ export class PageScheduler {
         if (this.session.state.status !== "running") this.session.refreshState("running");
         const release = group.dispatch(batch.priority === "visible");
         let previews = 0;
-        const { result, aborted } = await this.requests.translate(batch, jobId, settingsRevision, generation, size => {
+        const { result, aborted, retry } = await this.requests.translate(batch, jobId, settingsRevision, generation, size => {
           if (++previews >= 2) group.sawStream(batch.priority === "visible");
           release?.(size);
         });
@@ -251,10 +237,10 @@ export class PageScheduler {
           this.invalidateIfPageChanged();
           return;
         }
-        if (aborted) continue;
+        if (aborted || retry) continue;
         if (!result.ok) {
           this.output.failBatch(batch, result.error);
-          if (PAUSE_ERROR_CODES.has(result.error.code)) {
+          if (settingsAction(result.error) || isConnectionError(result.error.code)) {
             this.session.enabled = false;
             this.session.viewport.clear();
             this.abortActiveBatches();

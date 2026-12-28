@@ -55,7 +55,7 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await eventually(async () => await caption.locator("span").first().innerText() === dialogue[0][0], "restore Folio original");
   await click("#more summary");
   await popup.locator("#video-timing").waitFor({ state: "visible" });
-  assert.match(await popup.locator("#video-timing").innerText(), /字幕首条 .*预译/);
+  assert.match(await popup.locator("#video-timing").innerText(), /^字幕首条 \d+ 毫秒$/u);
   await click("#more summary");
   assert.equal((await calls()).length, beforeToggle);
   pass("subtitles · live bilingual switch without generation, timings on demand");
@@ -225,7 +225,11 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await popup.locator("#local-caption").setInputFiles({
     name:"private-file-name.srt",mimeType:"application/x-subrip",buffer:Buffer.from(external),
   });
-  await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent === "此句保留原文");
+  await eventually(async () => popup.evaluate(async () => {
+    const status = await chrome.runtime.sendMessage({type:"video.action",action:"status"});
+    return status.result?.missed > 0;
+  }), "invalid cue exhausted its budget");
+  assert.doesNotMatch(await popup.locator("#video-info").textContent() ?? "", /原文|失败|重试|跳过/);
   assert.equal(await caption.locator("span").first().innerText(),dialogue[0][0]);
   assert.equal(await caption.locator("span").last().textContent(),"");
   await worker.evaluate(() => { nativeFixture.mode = "ok"; });
@@ -662,7 +666,8 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
     nativeFixture.holdPage = false;
     nativeFixture.disconnect();
   });
-  await popup.waitForFunction(() => document.querySelector("#video-info")?.textContent === "此句保留原文");
+  await currentCaption(dialogue[2][1]);
+  assert.doesNotMatch(await popup.locator("#video-info").textContent() ?? "", /失败|重试|跳过/);
   const dropped = (await calls()).length;
   await delay(1000);
   assert.equal((await calls()).length,dropped);
@@ -673,7 +678,7 @@ export async function checkPlayer({ web, popup, worker, calls, click, open }: Pl
   await currentCaption(dialogue[3][1]);
   assert.equal((await calls()).length,dropped+1);
   await click("#captions");
-  pass("watch fixture · host exits mid-line, no automatic duplicate, next cue resumes, late reply ignored");
+  pass("watch fixture · automatic reconnect on the current cue, next cue resumes, late reply ignored");
 
   await watch();
   await hint.waitFor({state:"visible"});

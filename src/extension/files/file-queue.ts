@@ -15,9 +15,9 @@ export interface FileRun {
   current?(): boolean;
   visible: Set<number>;
   retrySingles: boolean;
-  /** Only previously failed passages on an explicit retry with a local model. */
+  /** Previously rejected math passages may resume at sentence boundaries locally. */
   retryMath?: ReadonlySet<number>;
-  /** For a retry from the margin, only that occurrence may change. */
+  /** Limit a refinement to one occurrence, even when the text is repeated. */
   only?: number;
   polish?: boolean;
   update(index: number, text: string, state: "preview" | "done" | "failed" | "skipped", error?: PublicError): void;
@@ -25,7 +25,7 @@ export interface FileRun {
 
 // Repeating a rejected request verbatim often repeats the same omission.
 // Keep the original chunk intact unless a sentence break leaves prose on both sides.
-function retryAtSentence(text: string) {
+export function retryAtSentence(text: string) {
   const middle = text.length / 2;
   let cut = 0;
   for (const end of sentenceEnds(text)) {
@@ -36,7 +36,7 @@ function retryAtSentence(text: string) {
   return parts.every(part => /\p{L}/u.test(part.replace(PROTECTED_TOKEN, ""))) ? parts : [text];
 }
 
-interface Work {
+export interface Work {
   parts: string[];
   restore?(text: string): string;
   layout?: string;

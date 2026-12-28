@@ -130,9 +130,9 @@ async function run(dist: string, baseline: boolean) {
       const dataOut = await readFile(await (await download).path(), "utf8");
       if (format === "vtt") assert.deepEqual(dataOut.match(/.*-->.*\n/gu), vtt.match(/.*-->.*\n/gu));
       assert(/\p{Script=Han}/u.test(dataOut));
-      details[format] = { stats: await reader.locator("#file-progress").innerText(),
-        timing: await reader.locator("#file-progress").getAttribute("title"), data: dataOut };
-      console.log(format, await reader.locator("#file-progress").innerText());
+      const stats = await reader.locator('#passages [data-state="done"],#passages [data-state="skipped"]').count();
+      details[format] = { stats, timing: await reader.locator("#completion").getAttribute("data-first-ms"), data: dataOut };
+      console.log(format, stats);
     }
     await reader.close();
     await web.bringToFront();

@@ -40,12 +40,11 @@ test("malformed grouped output retries individually and leaves successful nodes 
   try {
     f.breakBatch();
     f.translator.handle("start", "first", "revision");
-    await f.translator.whenIdle();
-    assert.equal(f.translator.getState().failed, 3);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
     const saved = f.dom.window.document.querySelector(".folio-translation")!;
     assert(saved);
-    f.translator.handle("retry", "second", "revision");
     await f.translator.whenIdle();
+    assert.equal(f.translator.getState().failed, 0);
     assert.deepEqual(f.requests.map(group => group.length), [3,1,1,1,1]);
     assert(saved.isConnected);
     assert.equal(f.translator.getState().completed, 4);

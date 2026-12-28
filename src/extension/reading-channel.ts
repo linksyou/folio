@@ -35,6 +35,8 @@ export class ReadingSession {
   private pending = new Map<string, Pending>();
   private next = 0;
   private closed = false;
+  private readonly lifetime = new AbortController();
+  readonly signal = this.lifetime.signal;
   private start!: (prefs: ReadingPreferences) => void;
   private reject!: (error: AppError) => void;
   readonly ready = new Promise<ReadingPreferences>((resolve, reject) => {
@@ -100,6 +102,7 @@ export class ReadingSession {
     if (this.closed) return;
     this.closed = true;
     const reason = error ?? new AppError("CANCELLED", "翻译已停止。");
+    this.lifetime.abort(reason);
     this.reject(reason);
     for (const request of this.pending.values()) request.finish(undefined, reason);
     this.port.disconnect();

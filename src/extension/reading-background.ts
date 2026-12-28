@@ -1,3 +1,4 @@
+import { retryTranslation } from "./translation-retry.js";
 import { loopbackEndpoint, preferIndividual, workers } from "../shared/capacity.js";
 import { AppError, publicError } from "../shared/errors.js";
 import { pageError } from "../shared/page-feedback.js";
@@ -95,7 +96,7 @@ function connect(port: chrome.runtime.Port, connection: Pick<ModelConnection, "r
       if (active.has(id)) reply({ type: "error", id, error: pageError(publicError(error)) });
     } finally { active.delete(id); }
   });
-  void connection.request<HostStatus>({ type: "status" }).then(status => {
+  void retryTranslation(() => connection.request<HostStatus>({ type: "status" }), () => !closed).then(status => {
     checkService(status);
     supportsMath = kind === "document" && !!status.capabilities?.includes("inline-math");
     settingsRevision = status.settingsRevision;

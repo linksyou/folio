@@ -50,7 +50,6 @@ body { min-height: 100dvh; background: var(--canvas); }
 @media (hover:hover) and (pointer:fine) {
   #file-actions :is(.icon-button,#download):enabled:hover { background: var(--wash); color: var(--accent); }
 }
-#file-actions #next-failed { color: var(--error); padding-inline: 7px; }
 #download { justify-content: center; gap: 6px; }
 #live-progress, .details-line, #find-count, #normal-size { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #completion {
@@ -283,14 +282,11 @@ body { min-height: 100dvh; background: var(--canvas); }
 }
 #passages small.location { font: 500 12px var(--text); color: var(--muted); display: block; margin: 16px 0 12px; }
 .only-translation #passages [data-state="done"] .source { display: none; }
-.edit-action, .retry-action {
+.edit-action {
   position: absolute; right: -38px; width: 34px; height: 34px; min-height: 34px; border: 0;
 }
 .edit-action { bottom: 0; color: var(--muted); border-radius: 50%; }
 #passages .edit-action:not(:hover,:focus-visible) { background: transparent; }
-.retry-action { top: 0; color: var(--error); }
-.retry-action svg { width: 17px; }
-#passages[data-translating] .retry-action { visibility: hidden; }
 .edit-action svg { width: 15px; }
 #passages[data-revising] .edit-action { display: none; }
 #passages [data-edited] .edit-action { color: var(--accent); }
@@ -383,7 +379,6 @@ video::cue {
   .reader-row { gap: 10px; }
   .reader-row .icon-button { width: 40px; }
   #read-modes { --step: 68px; }
-  .reader-row:has(#next-failed:not([hidden])) #failed-count { display: none; }
 }
 @media (max-width: 920px) {
   .reader-row:has(#read-modes:not([hidden])):not(:has(.exporting)) { display: flex; }
@@ -417,7 +412,6 @@ video::cue {
   #file-menu summary svg { margin-left: auto; }
   #file-actions { gap: 0; }
   #file-actions .primary { padding: 4px 10px; min-width: 60px; margin-left: 3px; }
-  #file-actions #next-failed { padding: 0 3px; }
   #file-menu .file-sheet { left: -3px; }
   .passage-group { margin-inline-end: -44px; padding-inline-end: 44px; }
   #passages { padding: 0 34px 0 8px; font-size: calc(17px * var(--zoom)); }
@@ -428,11 +422,8 @@ video::cue {
   :root[data-mark="border"] #reading:not(.only-translation) .passage .result::before { left: -10px; }
   #passages section.cue { font-size: calc(14px * var(--zoom)); gap: 0 12px; }
   #passages button.location { font-size: 12px; }
-  #passages :is(.edit-action, .retry-action) { right: -44px; width: 44px; min-height: 34px; }
-  .retry-action { top: calc(.9em - 17px); }
-  .edit-action::before, .retry-action::before { content: ""; position: absolute; inset: -5px 0; }
-  #passages section.cue[data-state="failed"] { min-height: calc(44px - 1.14em); }
-  .cue .retry-action { top: calc(.84em - 17px); }
+  #passages .edit-action { right: -44px; width: 44px; min-height: 34px; }
+  .edit-action::before { content: ""; position: absolute; inset: -5px 0; }
   .cue #editor { grid-column: 1 / -1; }
   #editor button { padding-inline: 7px; min-height: 44px; }
 }
@@ -444,14 +435,8 @@ video::cue {
   .welcome .formats { font-size: 12px; word-spacing: -.08em; text-wrap: balance; }
   .reader-row { padding-inline: 10px; }
   #file-actions #compact-mode { font-size: 14px; width: 63px; padding-right: 17px; background-position: right center; }
-  .reader-row:has(#next-failed:not([hidden])) #file-menu summary { gap: 2px; }
-  #failed-count, .reader-row:has(#next-failed:not([hidden])) #filename { display: none; }
-  .reader-row:has(#next-failed:not([hidden])) #file-menu summary::before {
-    content: "文件"; display: block; width: auto; height: auto; margin: 0; background: none;
-  }
   #document-name { display: block; padding: 7px 12px 2px; overflow-wrap: anywhere; }
   #file-actions .primary { min-width: 48px; margin-left: 0; padding-inline: 6px; }
-  #file-actions #next-failed { min-width: 46px; }
 }
 @media (max-height: 460px) and (max-width: 920px) {
   #local-media { position: static; }

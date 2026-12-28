@@ -116,7 +116,7 @@ export class PlaybackRecovery {
     void this.read(cue, signal).then(text => {
       if (!signal.aborted) this.translation.textContent = text;
     }).catch(() => {
-      if (!signal.aborted) this.translation.textContent = "此句保留原文";
+      if (!signal.aborted) this.translation.textContent = "";
     });
   }
 

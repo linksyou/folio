@@ -15,7 +15,7 @@ function cueTime(seconds: number) {
 /** A large book stays searchable by the browser. Only nearby groups need
  * row-level observation for translation priority. Output nodes are created
  * on first use, so previewing doesn't allocate a second empty book. */
-export function readingPassages(article: HTMLElement, seek: (index: number) => void, retry: (index: number) => void) {
+export function readingPassages(article: HTMLElement, seek: (index: number) => void) {
   const math = readerMath();
   const rows: HTMLElement[] = [];
   const sources: HTMLElement[] = [];
@@ -23,8 +23,7 @@ export function readingPassages(article: HTMLElement, seek: (index: number) => v
   const visible = new Set<number>();
   const previews = new Set<number>();
   const moved = new Set<number>();
-  const failures = new Map<number, string>();
-  const retryAction = required<HTMLTemplateElement>("retry-action");
+  const failures = new Set<number>();
   const editAction = required<HTMLTemplateElement>("edit-action");
   let doc: ReadingFile;
   const locations: HTMLButtonElement[] = [];
@@ -49,24 +48,12 @@ export function readingPassages(article: HTMLElement, seek: (index: number) => v
     return button;
   }
 
-  function offerRetry(row: HTMLElement, index: number, reason: string) {
-    let button = row.querySelector<HTMLButtonElement>(".retry-action");
-    if (!button) {
-      button = retryAction.content.firstElementChild!.cloneNode(true) as HTMLButtonElement;
-      button.onclick = () => retry(index);
-      row.append(button);
-    }
-    button.title = reason + " · 重试";
-    button.setAttribute("aria-label", `重试第 ${index + 1} ${doc.passages[index].cue ? "条字幕" : "段"}，${reason}`);
-  }
-
   function watch(row: HTMLElement, active: boolean) {
     const i = Number(row.dataset.index);
     if (!doc.passages[i].input) return;
     if (active) {
       observed.add(row);
       if (row.dataset.state === "done") addEditor(row, i);
-      if (row.dataset.state === "failed") offerRetry(row, i, failures.get(i)!);
       rowObserver.observe(row);
     } else {
       visible.delete(i);
@@ -146,15 +133,14 @@ export function readingPassages(article: HTMLElement, seek: (index: number) => v
       else moved.delete(index);
     }
     if (state === "failed") {
-      failures.set(index, text);
+      failures.add(index);
       if (outputs[index] && doc.passages[index].math) math.update(outputs[index]!,doc.passages[index]);
       outputs[index]?.remove();
       outputs[index] = undefined;
       row.querySelector(".edit-action")?.remove();
-      if (observed.has(row)) offerRetry(row, index, text);
       return;
     }
-    if (state !== "preview" && failures.delete(index)) row.querySelector(".retry-action")?.remove();
+    if (state !== "preview") failures.delete(index);
     if (state === "skipped") {
       // A new target may make a previously translated passage redundant.
       if (outputs[index]) {
@@ -183,7 +169,7 @@ export function readingPassages(article: HTMLElement, seek: (index: number) => v
 
   function discardPreviews() {
     for (const i of previews) {
-      if (failures.has(i)) update(i, failures.get(i)!, "failed", "zh-CN");
+      if (failures.has(i)) update(i, "", "failed", "zh-CN");
       else {
         outputs[i]!.textContent = "";
         delete rows[i].dataset.state;

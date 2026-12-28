@@ -1,3 +1,4 @@
+import { retryTranslation } from "./translation-retry.js";
 import { pageSchedule } from "../shared/capacity.js";
 import { AppError, publicError } from "../shared/errors.js";
 import type { ExtensionRequest, HostStatus, PageAction, PageState } from "../shared/protocol.js";
@@ -54,7 +55,7 @@ async function startPageAction(
   // Injection only installs the page listener and observer; it does not read or
   // send page text until the validated page.command below.
   const [statusResult, injectedResult, rules] = await Promise.allSettled([
-    connection.request<HostStatus>({ type: "status" }),
+    retryTranslation(() => connection.request<HostStatus>({ type: "status" }), () => pageEpochs.get(tabId) === epoch),
     options.documentId ? Promise.resolve([{ documentId: options.documentId }]) : chrome.scripting.executeScript({ target: { tabId }, files: ["content.js"] }).catch(() => {
       throw new AppError("PAGE_UNAVAILABLE", "当前页面不允许扩展访问，请在普通网页上重试。");
     }),

@@ -5,7 +5,7 @@ import { restoreLines, showSavedPage } from "./files/reader-restore.js";
 import { readerSpot } from "./files/reader-spot.js";
 import { readerShelf, type SavedBook } from "./files/reader-shelf.js";
 import type { TargetLanguage } from "../shared/languages.js";
-import { pageError } from "../shared/page-feedback.js";
+import { pageError, settingsAction } from "../shared/page-feedback.js";
 import { publicError } from "../shared/errors.js";
 import { readerDisplay } from "./files/reader-display.js";
 import { readerTypography } from "./files/reader-typography.js";
@@ -29,7 +29,7 @@ import { readerToolbar } from "./files/reader-toolbar.js";
 const article = el("passages");
 const errorBox = el("file-error");
 const video = document.querySelector("video")!;
-const view = readingPassages(article, i => player.seek(i), i => void translate(false, i));
+const view = readingPassages(article, i => player.seek(i));
 const nav = readerNavigation(view);
 const search = readerSearch(view, (row, match) => { nav.reveal(row, false, match); proof.focus(row); });
 const player: LocalPlayer = new LocalPlayer(video, nav.highlight, updatePlayer);
@@ -44,7 +44,6 @@ const proof = readerPdf(view, nav.reveal, nav.arrange, () => display.showPdf());
 let review = false;
 let polish = false;
 let lastEdit: number | undefined;
-let lastFailure: number | undefined;
 let unsavedEdits = false;
 let file: ReadingFile | undefined;
 let name = "";
@@ -98,7 +97,7 @@ const terms = readerTerms(
 function buildRows(doc: ReadingFile) {
   search.close();
   comparison.reset();
-  lastFailure = lastEdit = undefined;
+  lastEdit = undefined;
   editor.originals.clear();
   terms.reset();
   unsavedEdits = false;
@@ -124,7 +123,7 @@ function render() {
   display.render(!!completed.size, file.format === "srt" || file.format === "vtt");
   tools.render({
     file, total: count, completed: completed.size, edited: editor.originals.size,
-    revising: replacement?.completed.size, failed: replacement ? 0 : failed.size,
+    revising: replacement?.completed.size,
     target, firstMs, busy: !!current, opening: !!opening, attempted, bilingual: display.bilingual, playing: player.attached, review,
   });
 }
@@ -226,14 +225,13 @@ async function load(next: File, reopen?: SavedBook, clip?: File) {
   }
 }
 
-async function translate(refine = false, only?: number) {
-  if (only !== undefined && !failed.has(only)) return;
+async function translate(refine = false) {
   if (!file || opening || output.busy || reviewOpen() || current || (!refine && count === completed.size)) return;
   const doc = file;
   const began = performance.now();
   const subtitle = doc.format === "srt" || doc.format === "vtt";
   const session = current = new ReadingSession(subtitle ? FILE_PORT + ":subtitle" : FILE_PORT);
-  if (only === undefined) error();
+  error();
   render();
   try {
     const preferences = await session.ready;
@@ -241,7 +239,6 @@ async function translate(refine = false, only?: number) {
     if (refine && !preferences.useContext) { error("请更新本地程序"); return; }
     const replacing = refine || !!(revision && revision !== preferences.revision && completed.size);
     if (replacing) {
-      if (only !== undefined) { error("设置已变，请从顶部重试全文"); return; }
       const sameLanguage = target === preferences.target;
       const edits = !editor.originals.size ? "none" : sameLanguage ? "keep" : "replace";
       if (edits === "keep" && editor.originals.size === count) { error("所有段落都已校对"); return; }
@@ -251,12 +248,12 @@ async function translate(refine = false, only?: number) {
       render();
       await draft.translate(doc,session,refine,view.visible,()=>current===session,scheduleRender);
       if (current !== session) return;
-      if (draft.completed.size !== count) { error("部分段落未译出，已保留原稿"); return; }
+      if (draft.completed.size !== count) { error("已保留原稿"); return; }
       nav.pin(() => draft.apply(view,preferences.target,completed,editor.originals));
       terms.reset();
       if (!sameLanguage) unsavedEdits = false;
       failed.clear();
-      lastFailure = lastEdit = undefined;
+      lastEdit = undefined;
       firstMs = draft.firstMs;
       polish = refine;
       review = !!preferences.useContext;
@@ -273,14 +270,12 @@ async function translate(refine = false, only?: number) {
     attempted = true;
     const retryMath = preferences.retryMath && failed.size ? new Set(failed.keys()) : undefined;
     render();
-    await translateFile(doc, session, { completed, polish, only, visible: view.visible, retryMath,
+    await translateFile(doc, session, { completed, polish, visible: view.visible, retryMath,
       retrySingles: failed.size > 0, current: () => current === session,
-      update(i, text, state, reason) {
+      update(i, text, state) {
         if (current !== session) return;
         const part = doc.passages[i];
-        const value = nav.pin(() => state === "failed"
-          ? view.update(i, reason?.message ?? "未译出", state, "zh-CN")
-          : view.update(i, text, state, target ?? ""), i);
+        const value = nav.pin(() => view.update(i, text, state, target ?? ""), i);
         if (state === "done" || state === "skipped") shelf.changed(i);
         if (value && (state === "done" || state === "preview")) firstMs ??= Math.round(performance.now() - began);
         if (state === "done") {
@@ -290,12 +285,11 @@ async function translate(refine = false, only?: number) {
         if (state === "done" || state === "failed") scheduleRender();
       },
     });
-    if (current === session && (failed.size || only !== undefined)) {
-      const reasons = new Set(failed.values());
-      nav.pin(() => error(reasons.size > 1 ? "部分内容未译出" : reasons.values().next().value));
-    }
   } catch (e) {
-    if (current === session) error(pageError(publicError(e)).message + (replacement ? " 已保留原稿。" : ""));
+    if (current !== session) return;
+    const reason = pageError(publicError(e));
+    if (settingsAction(reason)) error(reason.message);
+    else if (replacement) error("已保留原稿");
   } finally {
     if (current === session) stop();
   }
@@ -311,7 +305,6 @@ async function download(partial = false, textOnly = false) {
 
 el("polish-file").onclick = () => void translate(true);
 el("edits").onclick = () => { lastEdit = nav.jump(editor.originals.keys(), lastEdit); };
-el("next-failed").onclick = () => { lastFailure = nav.jump(failed.keys(), lastFailure); };
 tools.start.onclick = () => current ? stop() : void translate();
 tools.save.onclick = () => void download();
 el("download-text").onclick = () => void download(completed.size !== count, true);

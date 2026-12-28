@@ -12,6 +12,9 @@ import { captureToolbar } from "./installed-popup.js";
 
 const toolbar = process.env.FOLIO_TOOLBAR === "dark" ? "dark" : "light";
 let unavailable = false;
+const responses: { status: number; at: number }[] = [];
+let transient = 0;
+const recoveryText = "The afternoon boat crosses the bay before sunset.";
 const external = process.env.FOLIO_LOCAL_MODEL_URL;
 if (external) assert(/^http:\/\/127\.0\.0\.1:\d{1,5}\/v1$/.test(external), "Use a loopback URL ending in /v1");
 const model = external ? process.env.FOLIO_LOCAL_MODEL || "default_model" : "fixture";
@@ -25,12 +28,21 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   prompts.push(body);
   await gate;
+  const status = unavailable ? 401 : transient > 0 ? 503 : 200;
+  responses.push({status, at: Date.now()});
+  if (status === 503) {
+    transient--;
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: { message: "Service temporarily unavailable" } }));
+    return;
+  }
   if (unavailable) {
     res.writeHead(401, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: "Invalid fixture key" } }));
     return;
   }
-  const delta = { choices: [{ delta: { content: "头班渡船每天早上七点离开码头。" }, finish_reason: "stop" }] };
+  const content = body.includes(recoveryText) ? "午后的船在日落前驶过海湾。" : "头班渡船每天早上七点离开码头。";
+  const delta = { choices: [{ delta: { content }, finish_reason: "stop" }] };
   res.writeHead(200, { "Content-Type": "text/event-stream" });
   res.end(`data: ${JSON.stringify(delta)}\n\ndata: [DONE]\n\n`);
 });
@@ -138,6 +150,34 @@ try {
     await translation.waitFor({ state: "detached" });
     await waitFor("#start[data-action=start]");
     states.restored = await captureToolbar(browser, options, "restored");
+    // Run the unmodified extension through the full Native Messaging path.
+    // Fail twice, then recover without any additional click or status bubble.
+    await web.locator("article p").evaluate((p, line) => { p.textContent = line; }, recoveryText);
+    transient = 2;
+    await options.evaluate(() => {
+      const view = chrome.extension.getViews({ type: "popup" })[0];
+      const messages: string[] = [];
+      Object.assign(view, { observedMessages: messages });
+      new MutationObserver(() => messages.push(view.document.body.innerText))
+        .observe(view.document.body, { subtree:true, childList:true, attributes:true, characterData:true });
+    });
+    await click("#start");
+    await waitFor("#start[data-action=stop]");
+    await options.waitForTimeout(650);
+    states.automatic = await captureToolbar(browser, options, "automatic");
+    await translation.waitFor();
+    assert.equal(await translation.innerText(), "午后的船在日落前驶过海湾。");
+    await waitFor("#start[data-action=restore]");
+    const messages = await options.evaluate(() =>
+      (chrome.extension.getViews({ type: "popup" })[0] as Window & {observedMessages:string[]}).observedMessages);
+    assert(messages.length);
+    assert.doesNotMatch(messages.join("\n"), /重试|失败|暂时不可用|\d+\s*段|\d+\s*\/\s*\d+/u);
+    assert.deepEqual(responses.map(r => r.status), [200,503,503,200]);
+    assert(prompts.slice(1).every(prompt => prompt.includes(recoveryText) && !prompt.includes(text)));
+    assert(await web.locator('[data-folio-ui="floating"] .panel').isHidden());
+    await click("#start");
+    await translation.waitFor({ state: "detached" });
+    await waitFor("#start[data-action=start]");
     // A new paragraph avoids reusing the previous translation. Exercise
     // the real error state and verify that provider internals stay hidden.
     unavailable = true;
@@ -152,10 +192,11 @@ try {
     const body = await options.evaluate(() => chrome.extension.getViews({ type: "popup" })[0].document.body.innerText);
     assert(!body.includes("Invalid fixture key"));
     assert(body.includes("认证未通过") && body.includes("检查连接") && body.includes("取消"));
-    assert.equal(prompts.length, 2);
+    assert.deepEqual(responses.map(r => r.status), [200,503,503,200,401]);
+    assert.equal(prompts.length, 5);
     assert(prompts[0].includes(text) && prompts[0].includes("渡船") && !prompts[0].includes("博物馆"));
   }
-  const report = { browser: browser.browser()?.version(), toolbar, model, localInference: !!external, size, states, text, result };
+  const report = { browser: browser.browser()?.version(), toolbar, model, localInference: !!external, size, states, text, result, responses };
   await writeFile("test-results/installed.json", JSON.stringify(report, null, 2));
   console.log("PASS actual toolbar, scoped manifest, installed Host and loopback translation", report);
 } finally {

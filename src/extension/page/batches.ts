@@ -9,6 +9,7 @@ export interface Chunk {
   text: string;
   block: PageBlock;
   index: number;
+  retries?: number;
 }
 
 export interface PageBlock {

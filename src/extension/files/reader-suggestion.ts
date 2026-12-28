@@ -1,5 +1,5 @@
 import { publicError } from "../../shared/errors.js";
-import { pageError } from "../../shared/page-feedback.js";
+import { pageError, settingsAction } from "../../shared/page-feedback.js";
 import { restoreProtectedText } from "../../shared/protected-text.js";
 import { FILE_PORT, ReadingSession, type ReadingPreferences } from "../reading-channel.js";
 import { required as el } from "../ui.js";
@@ -85,9 +85,9 @@ export function passageSuggestion(dialog: HTMLDialogElement, input: HTMLTextArea
       }
       await translateFile(file, session, {
         completed: new Map(), visible: new Set([index]), retrySingles: true, polish: true, only: index, current,
-        update(_, text, state, error) {
+        update(_, text, state) {
           if (!current()) return;
-          if (state === "failed") return show(error?.message ?? "此段未译出");
+          if (state === "failed") return show("已保留原稿");
           if (state === "preview") return show(displayText(part, text, true));
           if (state !== "done") return show("无需翻译");
           const value = restoreProtectedText(text, editorTokens(part));
@@ -98,7 +98,8 @@ export function passageSuggestion(dialog: HTMLDialogElement, input: HTMLTextArea
         },
       });
     } catch (error) {
-      if (current()) show(pageError(publicError(error)).message);
+      const reason = pageError(publicError(error));
+      if (current()) show(settingsAction(reason) ? reason.message : "已保留原稿");
     } finally {
       session.close();
       if (current()) {

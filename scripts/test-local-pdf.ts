@@ -64,12 +64,11 @@ try {
       return button.hidden || button.textContent !== "停止";
     }, undefined, {timeout: 1_800_000});
     details.ms = Date.now() - start;
-    details.timing = await reader.locator("#file-progress").getAttribute("title");
-    details.counts = await reader.locator("#file-progress").innerText();
-    const problem = await reader.locator("#next-failed").isVisible();
+    details.timing = await reader.locator("#completion").getAttribute("data-first-ms");
+    details.counts = await reader.locator('#passages [data-state="done"],#passages [data-state="skipped"]').count();
     const partial = !(await reader.locator("#download").isVisible());
     details.partial = partial;
-    if (problem) details.failed = await reader.locator("#next-failed").innerText();
+    details.failed = await reader.locator('#passages [data-state="failed"]').count();
     const completed = tap.calls.length;
     const rows = await reader.locator("#passages section").evaluateAll(items => items.map(el => ({
       state: el.getAttribute("data-state"), source: el.querySelector(".source")?.textContent, result: el.querySelector(".result")?.textContent,

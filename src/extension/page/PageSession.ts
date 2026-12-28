@@ -24,15 +24,11 @@ export interface PageTranslatorOptions {
   onOutput?: (node: HTMLElement, jobId?: string) => void;
 }
 
-function stateMessage(status: PageState["status"], failed: number): string {
+function stateMessage(status: PageState["status"]): string {
   if (status === "running") return "翻译中…";
   if (status === "watching") return "等待正文…";
-  if (status === "paused") return "翻译已暂停";
-  if (status === "partial") return `${failed} 段待重试`;
-  if (status === "failed") return "尚未译出内容，可重试未完成段落。";
   if (status === "completed") return "已译完";
   if (status === "stopped") return "已停止";
-  if (status === "error") return "翻译未完成，请检查页面或连接。";
   return "";
 }
 
@@ -64,7 +60,7 @@ export class PageSession {
     total: 0,
     completed: 0,
     failed: 0,
-    message: stateMessage("idle", 0),
+    message: stateMessage("idle"),
   };
 
   blocks: PageBlock[] = [];
@@ -247,11 +243,9 @@ export class PageSession {
       failed,
       error,
       continuing: this.enabled,
-      message: message || (error && ["paused", "partial", "failed"].includes(status)
-        ? `${completed ? `已翻译 ${completed} / ${total} 段，${failed} 段失败` : "尚未译出内容"} · ${error.message}`
-        : status === "completed" && total > 0 && skipped === total
+      message: message || (status === "completed" && total > 0 && skipped === total
         ? "无需翻译"
-        : status === "watching" && total === 0 ? "等待正文…" : stateMessage(status, failed)),
+        : status === "watching" && total === 0 ? "等待正文…" : stateMessage(status)),
     };
     this.checkViewportSettled();
     this.reading.check();
@@ -260,7 +254,7 @@ export class PageSession {
 
   setState(status: PageState["status"], message?: string): void {
     this.endInitialPass(status);
-    this.state = { ...this.state, status, message: message || stateMessage(status, this.state.failed) };
+    this.state = { ...this.state, status, message: message || stateMessage(status) };
     this.publishState();
   }
 

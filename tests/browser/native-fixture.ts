@@ -11,6 +11,7 @@ export function installNativeFixture() {
   const fixture = {
     status, dictionary: {} as Record<string, string>, cancelled: 0,
     requests: [] as { priority: string; kind?: string; preceding?: string[]; polish?: boolean; layouts?: string[]; texts: string[] }[],
+    failuresLeft: 0, failText: "",
     mode: "partial", delay: 30, preflight: "", calls: [] as string[], jobs: [] as string[],
     holdTest: false, testCount: 0, resolveTest: () => {},
     holdPage: false, pendingPage: [] as Array<() => void>,
@@ -70,7 +71,9 @@ export function installNativeFixture() {
           fixture.calls.push(...command.blocks.map(block => block.text));
           fixture.jobs.push(command.jobId);
           const mode = fixture.mode;
-          const fails = mode === "all" || mode === "partial" && command.blocks.some(block => block.text.includes("Fourth"))
+          const transient = fixture.failuresLeft > 0 && command.blocks.some(b => b.text.includes(fixture.failText));
+          if (transient) fixture.failuresLeft--;
+          const fails = transient || mode === "all" || mode === "partial" && command.blocks.some(block => block.text.includes("Fourth"))
             || mode.startsWith("error:");
           const result = command.blocks.map(block => ({
             id: block.id, text: fixture.dictionary[block.text] ?? "这是一段用于验证阅读体验的模拟译文。" + block.text,
@@ -87,7 +90,7 @@ export function installNativeFixture() {
           setTimeout(() => {
             // Ignore cancellation deliberately: content must reject late replies.
             emit(fails ? { id, ok: false, error: {
-              code: mode.startsWith("error:") ? mode.slice(6) : "NETWORK_ERROR", message: "secret-fixture-canary",
+              code: mode.startsWith("error:") ? mode.slice(6) : mode === "partial" ? "INVALID_RESPONSE" : "NETWORK_ERROR", message: "secret-fixture-canary",
             } } : { id, ok: true, result });
           }, fixture.delay);
           return;
@@ -105,6 +108,7 @@ declare global {
     holdTest: boolean; testCount: number; resolveTest(): void;
     holdPage: boolean; pendingPage: Array<() => void>;
     holdForecast: boolean; releaseForecast(): void;
+    failuresLeft: number; failText: string;
     mode: string; delay: number; preflight: string; calls: string[]; jobs: string[]; disconnect(): void;
   };
 }

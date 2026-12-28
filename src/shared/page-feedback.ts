@@ -41,24 +41,29 @@ export function settingsAction(error?: PublicError): string | undefined {
 export function pageFeedback(state: PageState) {
   const skipped = state.skipped ?? 0;
   const remaining = Math.max(0, state.total - state.completed - skipped);
-  const pending = Math.max(0, remaining - state.failed);
   const error = state.error ? pageError(state.error) : undefined;
-  const settings = settingsAction(error);
   const working = state.status === "running";
+  const settings = !working ? settingsAction(error) : undefined;
   const stoppable = state.continuing ?? ["running", "watching", "completed", "partial", "failed"].includes(state.status);
-  const problem = !!error || state.failed > 0 || state.status === "paused" || state.status === "error";
-  const progress = `已翻译 ${state.completed} / ${state.total} 段${skipped ? ` · ${skipped} 段无需翻译` : ""}${state.failed ? ` · ${state.failed} 段失败` : ""}${pending && !working ? ` · ${pending} 段未完成` : ""}`;
-  let message = state.message;
-  if (!working && problem) message = `${state.completed ? progress : "尚未译出内容"}${error ? ` · ${error.message}` : ""}`;
-  const retryLabel = state.failed && remaining === state.failed
-    ? `重试 ${state.failed} 段`
-    : remaining ? `继续翻译 ${remaining} 段` : "重试翻译";
+  // Never forward a provider message or a progress string from an older tab.
+  // Only a problem the reader can actually resolve warrants an interruption.
+  const problem = !!settings || (!working && error?.code === "PAGE_UNAVAILABLE");
+  const message = problem ? error!.message
+    : working ? "翻译中…"
+    : state.status === "stopped" ? "已停止"
+    : state.status === "watching" && !state.total ? "等待正文…"
+    : state.status === "completed" && skipped && skipped === state.total ? "无需翻译"
+    : state.status === "completed" && state.completed ? "已译完" : "";
+  const retryLabel = "继续翻译";
   let primary: PageAction | "settings" = "start";
   let label = "翻译此页";
   if (working) { primary = "stop"; label = "停止翻译"; }
   else if (settings) { primary = "settings"; label = settings; }
-  else if (problem || state.status === "stopped" && remaining > 0) { primary = "retry"; label = retryLabel; }
+  else if (remaining && ["paused", "stopped", "failed", "partial"].includes(state.status)) {
+    primary = "retry";
+    label = state.completed || state.status === "stopped" ? retryLabel : "翻译此页";
+  }
   else if (state.completed > 0) { primary = "restore"; label = "恢复原文"; }
   else if (stoppable) { primary = "stop"; label = "停止续译"; }
-  return { message, progress, remaining, problem, primary, label, retryLabel, settings, working, stoppable };
+  return { message, remaining, problem, primary, label, retryLabel, settings, working, stoppable };
 }

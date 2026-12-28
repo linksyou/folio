@@ -1,3 +1,4 @@
+import { retryTranslation } from "../translation-retry.js";
 import type { TermDraft } from "../../shared/protocol.js";
 import { contextFor } from "../../shared/translation-context.js";
 import { restoreProtectedText } from "../../shared/protected-text.js";
@@ -133,11 +134,14 @@ export class QuickTranslation {
         const {target} = prefs;
         const memo = this.memory.lookup(source, prefs, this.doc.location.href, polish);
         if (memo?.text) return card.done({target, text: memo.text}, false);
-        const output = await current.translate([{id:"1",text:source.text}], "visible", items => {
-          if (active()) card.progress({ target, text: restoreProtectedText(items[0].text,protectedText,true) });
-        }, undefined, contextFor("article",undefined,[],polish));
+        const url = this.doc.location.href;
+        const channel = current;
+        const valid = () => active() && source.valid() && url === this.doc.location.href;
+        const output = await retryTranslation(() => channel.translate([{id:"1",text:source.text}], "visible", items => {
+          if (valid()) card.progress({ target, text: restoreProtectedText(items[0].text,protectedText,true) });
+        }, undefined, contextFor("article",undefined,[],polish)), valid, channel.signal);
         if (!active()) return;
-        if (!source.valid()) return this.close();
+        if (!valid()) return this.close();
         const text = restoreProtectedText(output[0].text, protectedText);
         memo?.save?.(text);
         card.done({ target, text }, polish);

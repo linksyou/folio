@@ -266,7 +266,7 @@ async function checkDocuments({ reader, worker, calls, pick, translate, download
   pass("PDF · two-way links, canvas, zoom, printable offline bilingual and translation-only export");
 }
 
-async function checkRecovery({ reader, worker, calls, pick, translate, download }: FileActions) {
+async function checkRecovery({ reader, worker, calls, pick, download }: FileActions) {
   const match = reader.locator("#passages [data-match]");
   const find = reader.locator("#find-text");
   assert(!(await calls()).some(text => text.includes("keep-local")));
@@ -280,36 +280,33 @@ async function checkRecovery({ reader, worker, calls, pick, translate, download 
   assert(await worker.evaluate(() => nativeFixture.cancelled > 0));
   await worker.evaluate(() => { nativeFixture.delay = 10; nativeFixture.mode = "error:INVALID_RESPONSE"; });
   await reader.locator("#translate").click();
-  await reader.locator("#file-error").waitFor();
-  await reader.locator("#next-failed").click();
-  assert(await reader.locator('[data-state="failed"]').first().isVisible());
+  await reader.getByRole("button", {name:"继续",exact:true}).waitFor();
   const blocked = reader.locator('[data-state="failed"]');
   const misses = await blocked.count();
   assert(misses > 1);
   assert.equal(await blocked.locator(".result").count(), 0);
-  assert.equal(await blocked.locator(".retry-action").count(), misses);
+  assert.equal(await reader.locator(".retry-action,#next-failed,#failed-count,#file-progress").count(), 0);
+  assert(await reader.locator("#file-error").isHidden());
+  assert(await reader.locator("#download").isHidden());
   await reader.setViewportSize({ width: 320, height: 844 });
-  await reader.screenshot({path: snap("retry-mobile")});
-  const atRetry = (await calls()).length;
-  await worker.evaluate(() => { nativeFixture.mode = "ok"; nativeFixture.delay = 300; });
-  await blocked.first().locator(".retry-action").click();
-  await eventually(async () => (await calls()).length > atRetry, "one active retry");
+  await reader.screenshot({path: snap("original-mobile")});
+  // Reconnect once for one passage. Previously rejected peers can finish first.
+  const start = (await calls()).length;
+  await worker.evaluate(text => Object.assign(nativeFixture, {mode:"ok",failuresLeft:1,failText:text}), story[0][0]);
   await reader.locator("#translate").click();
-  await delay(330);
-  assert.equal(await blocked.count(), misses);
-  assert.equal(await blocked.locator(".retry-action").count(), misses);
-  await worker.evaluate(() => nativeFixture.delay = 10);
-  const requestsBefore = (await calls()).length;
-  await blocked.last().locator(".retry-action").click();
-  await reader.waitForFunction(n => document.querySelectorAll('[data-state="failed"]').length === n, misses - 1);
-  assert.equal(await reader.locator('[data-state="done"]').count(), 1);
-  assert.equal((await calls()).length, requestsBefore + 1);
-  assert.equal(await reader.locator("#failed-count").textContent(), (misses - 1) + " 段");
+  await reader.waitForFunction(n => document.querySelectorAll('[data-state="done"]').length >= n, misses - 1);
+  await reader.locator("#download").waitFor();
+  const retried = (await calls()).slice(start);
+  assert.equal(retried.filter(t => t === story[0][0]).length, 2);
+  assert.equal(retried.length, misses+1);
+  assert.equal(await blocked.count(), 0);
+  assert(await reader.locator("#file-error").isHidden());
+  await worker.evaluate(() => { nativeFixture.failText = ""; });
   await reader.setViewportSize({ width: 1280, height: 900 });
-  await translate();
   assert((await download()).includes(story[2][1]));
-  pass("reader · cancel a single retry, retry only one paragraph, then finish the rest");
-  pass("TXT · stop, discard late replies, retry failure and resume");
+  await reader.screenshot({path: snap("file-recovered")});
+  pass("reader · rejected text stays original on narrow screens without a retry list");
+  pass("TXT · stop, discard late replies, recover one transient passage and download");
   const large = Array.from({ length: 1500 }, (_, i) => `This is paragraph ${i} in the **annotated** field guide beside the lake.`).join("\n\n");
   await pick("Long.md", large);
   const rows = reader.locator("#passages section");

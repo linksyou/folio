@@ -41,6 +41,13 @@ export class PageOutput {
     }
   }
 
+  stillCurrent(batch: Batch): boolean {
+    const blocks = new Set(batch.chunks.map(chunk => chunk.block));
+    const size = blocks.size;
+    this.validateAffected(blocks);
+    return blocks.size === size && !Array.from(blocks).some(b => b.status === "failed" || b.status === "completed");
+  }
+
   private renderPreview(block: PageBlock): void {
     const parts: string[] = [];
     for (const chunk of block.chunks) {
@@ -68,18 +75,6 @@ export class PageOutput {
 
   acceptBatch(batch: Batch, translations: Translation[], settingsRevision: string): void {
     const expected = new Map(batch.chunks.map((chunk) => [chunk.id, chunk]));
-    if (
-      translations.length !== expected.size ||
-      new Set(translations.map((item) => item.id)).size !== translations.length ||
-      translations.some(
-        (item) => !expected.has(item.id) || typeof item.text !== "string" || item.text.trim().length === 0
-          || !preservesProtectedText(expected.get(item.id)!.text, item.text),
-      )
-    ) {
-      this.failBatch(batch);
-      return;
-    }
-
     const affected = new Set<PageBlock>();
     for (const translation of translations) {
       const chunk = expected.get(translation.id);

@@ -8,10 +8,9 @@ import { LANGUAGES, isTargetLanguage, type TargetLanguage } from "../shared/lang
 import type { HostStatus, PageAction, PageState } from "../shared/protocol.js";
 import type { SiteStatus } from "./site-rules.js";
 import { popupFeed } from "./page-feed.js";
-import { pageError, pageFeedback } from "../shared/page-feedback.js";
+import { pageError, pageFeedback, settingsAction } from "../shared/page-feedback.js";
 
 const statusMessage = required<HTMLParagraphElement>("status-message");
-const progressText = required<HTMLParagraphElement>("progress-text");
 const progressBar = required<HTMLSpanElement>("progress-bar");
 const errorBox = required<HTMLParagraphElement>("error");
 const startButton = required<HTMLButtonElement>("start");
@@ -111,15 +110,12 @@ function renderPage(state: PageState): void {
   syncLanguageControl();
   languageNotice.hidden = !changed;
   if (changed) announce(languageNotice, "当前译文 · " + LANGUAGES[state.targetLanguage!].label);
-  statusMessage.hidden = !feedback.problem && (feedback.working || state.status === "idle" || !!state.completed);
-  const reason = state.error && !feedback.working ? pageError(state.error).message : feedback.message;
+  statusMessage.hidden = !feedback.message || !feedback.problem && (feedback.working || state.status === "idle" || !!state.completed);
+  const reason = feedback.message;
   announce(statusMessage, reason === errors.page || reason === errors.host ? "" : reason);
   statusMessage.classList.toggle("problem", feedback.problem);
-  const translatable = Math.max(state.completed, state.total - (state.skipped ?? 0));
-  announce(progressText, `${state.completed} / ${translatable}`);
   const ratio = state.total ? Math.round(((state.completed + (state.skipped ?? 0)) / state.total) * 100) : 0;
   progressBar.style.transform = `scaleX(${ratio / 100})`;
-  progressText.hidden = changed || !translatable || !feedback.working && (feedback.problem || !feedback.remaining);
   progressBar.parentElement!.hidden = !feedback.working || !state.total;
   retryButton.parentElement!.hidden = state.total === 0 && !feedback.settings;
   stopButton.hidden = !feedback.stoppable || feedback.primary === "stop";
@@ -129,7 +125,8 @@ function renderPage(state: PageState): void {
   retryButton.disabled = feedback.working || actionPending;
   announce(restoreButton, feedback.problem && !feedback.working && !state.completed ? "取消" : "恢复原文");
   restoreButton.disabled = state.total === 0 || actionPending;
-  restoreButton.hidden = (!changed && feedback.primary === "restore") || state.total === 0;
+  restoreButton.hidden = (!changed && feedback.primary === "restore") || state.total === 0
+    || !state.completed && !feedback.problem;
   startButton.disabled = changingLanguage || actionPending || currentSite?.supported === false || !!currentSite?.blocked;
   startButton.dataset.action = changed ? "start" : feedback.primary;
   const label = changed ? "重新翻译" : feedback.label;
@@ -160,7 +157,8 @@ async function pageAction(action: PageAction, userInitiated = true): Promise<voi
     if (revision !== pageRevision) return;
     if (!response.ok) {
       if (response.error.code === "PAGE_UNAVAILABLE" && currentSite?.supported === false) return;
-      setError(errorSource, chineseError(response.error));
+      const required = settingsAction(response.error) || response.error.code === "PAGE_UNAVAILABLE";
+      setError(errorSource, required ? chineseError(response.error) : "");
       if (userInitiated && response.error.code !== "CANCELLED") {
         renderPage({ ...(currentPageState ?? { total: 0, completed: 0, failed: 0, message: "" }),
           status: "paused", continuing: false, error: pageError(response.error) });

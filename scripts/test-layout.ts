@@ -68,6 +68,7 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
           onChanged: { addListener() {} } },
         runtime: { connect() {
           let reply: (packet: ReadingReply) => void;
+          let sent = 0;
           return {
             onDisconnect: {addListener() {}}, disconnect() {},
             onMessage: {addListener(fn: typeof reply) {
@@ -81,7 +82,8 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
                 : request.context?.polish
                 ? "船靠岸时，薄雾还没散去。远处隐约传来一声钟响。"
                 : location.search === "?paint" ? "我们到达湖对岸时，天边的云已经染上粉色。" : "靠岸时雾还没散，一声钟响从远处传来。";
-              queueMicrotask(() => reply(["?paint", "?suggest", "?compare"].includes(location.search)
+              const first = location.search === "?mixed" && sent++ === 0;
+              queueMicrotask(() => reply(first || ["?paint", "?suggest", "?compare"].includes(location.search)
                 ? { type: "result", id, translations: blocks.map(b => ({id: b.id, text})) }
                 : { type:"error", id, error:{code:"INVALID_RESPONSE", message:"未译出"} }));
             },
@@ -216,31 +218,29 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
       await page.locator("#find-text").press("Escape");
       assert(await page.locator("#find-bar").isHidden());
       await page.locator("#translate").tap();
-      await page.locator("#next-failed").waitFor();
-      assert.equal(await page.locator("#translate").textContent(), "重试");
-      // The reason is shown once. Every failed occurrence has its own retry.
-      await page.locator("#file-error").waitFor();
+      await page.getByRole("button",{name:"继续",exact:true}).waitFor();
+      assert(await page.locator("#file-error").isHidden());
       const rows = page.locator('[data-state="failed"]');
+      assert(await rows.count() > 0);
       assert.equal(await rows.locator(".result").count(), 0);
-      assert.equal(await rows.locator(".retry-action").count(), await rows.count());
-      await capture(ext + "-retry");
+      assert.equal(await page.locator(".retry-action,#next-failed,#failed-count,#file-progress").count(), 0);
+      await capture(ext + "-original");
       if (width < 375) {
-        assert(await page.locator("#filename").isHidden());
+        assert(await page.locator("#filename").isVisible());
         await page.locator("#file-menu summary").tap();
         const title = page.locator("#document-name");
         assert(await title.isVisible());
         assert.equal(await title.textContent(), "翻译文件".repeat(10) + "." + ext);
         await page.locator("#file-menu summary").tap();
       }
-      await page.locator("#next-failed").tap();
-      assert(await page.locator('[data-state="failed"]').first().isVisible());
-      // Retry just one row. The rest stay failed, so display, retry, media
-      // and navigation controls have to share the smallest toolbar.
-      await page.evaluate(() => history.replaceState(null, "", "?suggest"));
-      await rows.locator(".retry-action").first().tap();
+      // Keep only the first passage translated so all controls share the smallest toolbar.
+      await page.evaluate(() => history.replaceState(null, "", "?mixed"));
+      await page.locator("#translate").tap();
       await page.locator('[data-state="done"]').first().waitFor();
+      await page.getByRole("button",{name:"继续",exact:true}).waitFor();
       await page.evaluate(() => { scrollTo(0, 0); history.replaceState(null, "", location.pathname); });
-      assert(await page.locator("#next-failed").isVisible());
+      assert(await rows.count() > 0);
+      assert(await page.locator("#file-error").isHidden());
       if (width <= 920) await page.locator("#compact-mode").selectOption("translation-only");
       else await page.locator("#translation-only").tap();
       await capture(ext + "-partial");

@@ -24,7 +24,6 @@
             <strong id="document-name" dir="auto"></strong>
             <div class="details-line">
               <strong id="target"></strong>
-              <span id="file-progress" role="status"></span>
             </div>
             <label id="keep-choice" hidden>
               <span>本机续读<small id="keep-note" aria-live="polite">保存原文件和译文</small></span>
@@ -68,7 +67,6 @@
           <option value="bilingual" selected>双语</option>
           <option value="translation-only">仅译文</option>
         </select>
-        <button id="next-failed" class="text-button problem" hidden><span id="failed-count"></span>未译</button>
         <span id="live-progress" role="status" hidden></span>
         <button id="find-open" class="icon-button" title="查找 (/)" aria-label="查找" aria-expanded="false" aria-controls="find-bar" aria-keyshortcuts="/ Control+f Meta+f">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
@@ -193,11 +191,6 @@
       </div>
     </section>
   </main>
-  <template id="retry-action">
-    <button class="retry-action icon-button" type="button">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11a8 8 0 1 1 1.8 6M4 5v6h6"/></svg>
-    </button>
-  </template>
   <template id="edit-action">
     <button class="edit-action icon-button" type="button">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m16 4 4 4M4 20l4.6-1L21 6.6 17.4 3 5 15.4 4 20Z"/></svg>

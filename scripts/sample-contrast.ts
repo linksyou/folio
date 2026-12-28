@@ -24,14 +24,17 @@ export async function sampleContrast(page: Page, selectors: string[]) {
   if (!selectors.length) return [];
   // Custom highlights can paint their own ink. Clear that as well during
   // the background pass; otherwise antialiased glyphs become a "background".
-  const mask = selectors.join(",") + " { -webkit-text-fill-color: transparent !important; text-shadow: none !important; }"
+  // Exclude the shadow from both passes. A shadow can extend beyond a caption's
+  // background. Counting those pixels as glyphs samples the scene at its edges.
+  const noShadow = selectors.join(",") + " { text-shadow: none !important; }";
+  const mask = noShadow + selectors.join(",") + " { -webkit-text-fill-color: transparent !important; }"
     + " ::highlight(found), ::highlight(matches) { color: transparent !important; text-decoration-color: transparent !important; }";
   // Full-page coordinates match getBoundingClientRect only at the top.
   // Do not scroll an interactive reader or dismiss its open menu to get a score.
   const fullPage = await page.evaluate(targets => !scrollY && !scrollX && targets.some(t =>
     document.querySelector(t)!.getBoundingClientRect().bottom > innerHeight), selectors);
   const capture = (style?: string) => page.screenshot({ fullPage, animations: "disabled", scale: "css", style });
-  const before = await capture();
+  const before = await capture(noShadow);
   const after = await capture(mask);
   const samples = await page.evaluate(async ({ selectors, images }) => {
     const canvas = document.createElement("canvas");
@@ -130,5 +133,11 @@ export async function verifyContrastProbe(browser: Browser) {
     assert.equal(good.backgrounds, 2);
     assert.equal(weak.ratio, contrastRatio([85,85,85], [0,0,0]));
     assert(weak.ratio < weak.required);
+    await page.setContent(`<style>body{background:white} span{font:18px/2 sans-serif;
+      background:black;color:white;text-shadow:0 0 12px #000; padding:0 4px;border-radius:12px}
+      #low{color:#555}</style><span id="shadow">Clear</span> <span id="low">Weak</span>`);
+    const [shadow, low] = await sampleContrast(page, ["#shadow","#low"]);
+    assert.equal(shadow.ratio,21);
+    assert.equal(low.ratio, weak.ratio);
   } finally { await page.close(); }
 }

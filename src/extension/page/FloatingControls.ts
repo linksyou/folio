@@ -17,11 +17,9 @@ export class FloatingControls {
   private readonly host: HTMLDivElement;
   private readonly trigger: HTMLButtonElement;
   private readonly announcement: HTMLSpanElement;
-  private readonly badge: HTMLButtonElement;
   private readonly panel: HTMLElement;
   private readonly more: HTMLDetailsElement;
   private readonly message: HTMLElement;
-  private readonly progress: HTMLElement;
   private readonly primary: HTMLButtonElement;
   private panelOpen = false;
   private failureKey = "";
@@ -47,10 +45,8 @@ export class FloatingControls {
     floatingView(root);
     this.more = root.querySelector("details")!;
     this.trigger = root.querySelector(".trigger")!;
-    this.badge = root.querySelector(".badge")!;
     this.panel = root.querySelector(".panel")!;
     this.message = root.querySelector(".message")!;
-    this.progress = root.querySelector(".progress")!;
     this.primary = root.querySelector(".primary")!;
     this.announcement = root.querySelector(".announcement")!;
     this.listen(this.trigger, "click", (event) => {
@@ -58,7 +54,6 @@ export class FloatingControls {
       if (this.state.status === "idle" && !this.pending) void this.perform("start");
       else this.setPanelOpen(!this.panelOpen);
     });
-    this.listen(this.badge, "click", () => this.setPanelOpen(!this.panelOpen));
     this.listen(root.querySelector(".close")!, "click", () => this.setPanelOpen(false));
     this.listen(this.primary, "click", () => void this.perform(pageFeedback(this.state).primary));
     const dismissOutside = (event: Event) => {
@@ -93,9 +88,7 @@ export class FloatingControls {
     this.stateRevision += 1;
     this.state = { ...state };
     const feedback = pageFeedback(state);
-    // Keep partial results readable. Only a blocked session needs attention
-    // without an explicit click, and stopping must never open the panel.
-    const blocked = state.status === "paused" || state.status === "error" || state.status === "failed";
+    const blocked = feedback.problem;
     const key = blocked ? `${state.status}:${state.error?.code}` : "";
     if (key && key !== this.failureKey && !feedback.working) this.panelOpen = true;
     if (!feedback.working) this.failureKey = key;
@@ -152,36 +145,22 @@ export class FloatingControls {
     this.trigger.setAttribute("aria-label", label);
     this.trigger.setAttribute("aria-expanded", String(this.panelOpen));
     this.trigger.setAttribute("aria-busy", String(this.pending));
-    const { total, completed, failed, skipped = 0 } = this.state;
-    const count = total > skipped ? `${completed} / ${total-skipped}` : "";
+    const { total, completed, skipped = 0 } = this.state;
     this.trigger.style.setProperty("--progress", total ? (completed + skipped) / total * 100 + "%" : "0%");
-    // Native titles restart their hover timer on every progress tick. Keep
-    // status in the live region and reserve the final counter width instead.
-    if (feedback.working) {
-      const digits = String(Math.max(1, total - skipped)).length;
-      this.badge.style.setProperty("--digits", String(digits));
-    }
-    this.badge.hidden = this.panelOpen || !feedback.problem && !feedback.working;
-    const badge = feedback.working ? count : failed ? `${failed} 段失败` : "翻译受阻";
-    if (this.badge.textContent !== badge) this.badge.textContent = badge;
-    this.badge.dataset.problem = String(feedback.problem);
-    this.badge.setAttribute("aria-expanded", String(this.panelOpen));
     this.panel.hidden = !this.panelOpen;
     if (!this.panelOpen || feedback.working) this.more.open = false;
-    const announcement = feedback.working ? feedback.progress : feedback.message;
+    const announcement = feedback.message;
     if (this.announcement.textContent !== announcement) this.announcement.textContent = announcement;
     if (!this.panelOpen) return;
-    this.message.hidden = !feedback.problem && (feedback.working || !!completed);
-    this.message.textContent = this.state.error ? pageError(this.state.error).message : feedback.message;
-    this.progress.textContent = count;
-    this.progress.hidden = !total;
+    this.message.hidden = !feedback.message || !feedback.problem && (feedback.working || !!completed);
+    this.message.textContent = feedback.message;
     this.primary.textContent = feedback.label;
     this.primary.disabled = this.pending;
-    // When every paragraph has failed, the original is still on screen.
-    // Retain the reset action, but make space for the actionable error.
+    // There is nothing to restore until a translation is on screen.
+    // Keep the session reset in More when only the original is visible.
     const reset = this.panel.querySelector<HTMLButtonElement>('[data-action="restore"]')!;
     const secondary = this.panel.querySelector<HTMLElement>(".actions")!;
-    const slot = feedback.problem && !feedback.working && !completed ? this.more : secondary;
+    const slot = !completed ? this.more : secondary;
     if (reset.parentElement !== slot) slot.append(reset);
     for (const button of this.panel.querySelectorAll<HTMLButtonElement>("[data-action]")) {
       const action = button.dataset.action;
@@ -191,7 +170,7 @@ export class FloatingControls {
         button.hidden = !feedback.settings || feedback.working;
         button.textContent = feedback.retryLabel;
       }
-      if (action === "restore") button.hidden ||= this.state.total === 0;
+      if (action === "restore") button.hidden ||= !total || feedback.working && !completed;
       if (action === "stop") button.hidden ||= !feedback.stoppable;
       if (action === "retranslate") button.disabled ||= feedback.working;
     }

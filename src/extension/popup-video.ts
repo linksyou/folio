@@ -54,7 +54,7 @@ export function popupVideo(site: () => SiteStatus | undefined, sync: () => void,
     show(warning || (last?.canOpenTranscript && last.message === "可用视频文稿" ? "" : name ?? ""));
     row.hidden = !toggle.checked && info.hidden;
     const detail = last?.shown && last.firstMs !== undefined
-      ? `字幕首条 ${last.firstMs} 毫秒 · 预译 ${last.readyOnTime ?? 0} / ${last.encountered ?? last.shown}` + (last.missed ? ` · 跳过 ${last.missed}` : "") : "";
+      ? `字幕首条 ${last.firstMs} 毫秒` : "";
     timing.hidden = !detail;
     announce(timing,detail);
   }

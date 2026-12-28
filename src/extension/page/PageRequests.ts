@@ -1,5 +1,8 @@
+import { AppError, publicError } from "../../shared/errors.js";
 import type { Result, TextBlock, Translation, TranslationPriority } from "../../shared/protocol.js";
 import type { TranslationContext } from "../../shared/translation-context.js";
+import { isContentError, retryDelay, waitForRetry } from "../translation-retry.js";
+import { preservesProtectedText } from "../../shared/protected-text.js";
 import { inlineLayout } from "./inline.js";
 import type { Batch, Chunk } from "./batches.js";
 import type { PageSession } from "./PageSession.js";
@@ -97,7 +100,7 @@ export class PageRequests {
     settingsRevision: string,
     generation: number,
     onText: (size: number) => void,
-  ): Promise<{ result: Result<PageTranslation[]>; aborted: boolean }> {
+  ): Promise<{ result: Result<PageTranslation[]>; aborted: boolean; retry?: boolean }> {
     const active: ActiveBatch = { batch, generation, jobId, controller: new AbortController(), pending: new Map() };
     const { signal } = active.controller;
     const expected = new Map(batch.chunks.map((chunk) => [chunk.id, chunk]));
@@ -110,7 +113,9 @@ export class PageRequests {
       });
       signal.addEventListener("abort", onAbort, { once: true });
     });
-    try {
+    const current = () => !signal.aborted && this.session.enabled && this.session.isCurrent(generation, jobId);
+    const send = async (): Promise<Result<PageTranslation[]>> => {
+      let receiving = true;
       const request = this.transport.translate(
         jobId, settingsRevision, batch.chunks.map(({ id, text, block }) => {
           const layout = inlineLayout(text, block.range.inline);
@@ -122,7 +127,7 @@ export class PageRequests {
           priority: batch.priority,
           contexts: this.session.context && batch.chunks.map(chunk => this.session.context!.forChunk(chunk, this.session.polish)),
           onProgress: (translations) => {
-            if (signal.aborted || !this.active.has(active) || !this.session.isCurrent(generation, jobId)) return;
+            if (!receiving || !this.active.has(active) || !current()) return;
             for (const {id, text} of translations) {
               const chunk = expected.get(id);
               if (chunk && typeof text === "string" && text) active.pending.set(chunk, text);
@@ -136,16 +141,40 @@ export class PageRequests {
       );
       // Transport cancellation should stop the provider request. Racing here
       // also keeps a disconnected or obsolete transport from freezing scrolling.
-      const result = await Promise.race([request, cancelled]);
-      return { result, aborted: signal.aborted };
-    } catch {
-      return {
-        aborted: signal.aborted,
-        result: {
-          ok: false,
-          error: { code: "HOST_UNAVAILABLE", message: "本地辅助程序连接中断，可重新连接后重试。" },
-        },
-      };
+      const result = await Promise.race([request, cancelled]).finally(() => { receiving = false; });
+      if (!result.ok || (batch.lookupOnly && !result.result.length)) return result;
+      const items = result.result;
+      if (items.length !== expected.size || new Set(items.map(t => t.id)).size !== items.length ||
+          items.some(t => !expected.has(t.id) || typeof t.text !== "string" || !t.text.trim() ||
+            !preservesProtectedText(expected.get(t.id)!.text, t.text))) {
+        return { ok: false, error: { code: "INVALID_RESPONSE", message: "译文不完整" } };
+      }
+      return result;
+    };
+    try {
+      let retries = Math.max(...batch.chunks.map(c => c.retries ?? 0));
+      for (;;) {
+        const result = await send().catch((cause: unknown) => ({
+          ok: false as const, error: cause instanceof AppError || cause instanceof Error && cause.name === "AbortError"
+            ? publicError(cause) : { code: "HOST_UNAVAILABLE", message: "本地辅助程序连接中断" },
+        }));
+        if (result.ok || !current()) return { result, aborted: signal.aborted };
+        const delay = retryDelay(result.error.code, retries);
+        if (!delay) return { result, aborted: false };
+        active.pending.clear();
+        this.clearPreview(batch);
+        await waitForRetry(delay, signal, result.error.code);
+        if (!current() || !this.output.stillCurrent(batch)) return { result, aborted: true };
+        // Retry a service outage in the same slot. Re-queuing each time
+        // would let the rest of a long page hit the same broken connection.
+        retries++;
+        const isolate = batch.chunks.length > 1 && isContentError(result.error.code);
+        for (const chunk of batch.chunks) {
+          chunk.retries = retries;
+          if (isolate) chunk.block.retryAlone = true;
+        }
+        if (isolate) return { result, aborted: false, retry: true };
+      }
     } finally {
       signal.removeEventListener("abort", onAbort);
       this.active.delete(active);
@@ -159,9 +188,13 @@ export class PageRequests {
   cancel(active: ActiveBatch): void {
     if (active.controller.signal.aborted) return;
     active.controller.abort();
+    this.clearPreview(active.batch);
+  }
+
+  private clearPreview(batch: Batch): void {
     // A structured request may contain unchanged peers. Cancellation invalidates
     // every provisional result in that request, but those peers remain schedulable.
-    const blocks = [...new Set(active.batch.chunks.map((chunk) => chunk.block))].filter((block) =>
+    const blocks = [...new Set(batch.chunks.map((chunk) => chunk.block))].filter((block) =>
       this.session.isRegistered(block) && block.status !== "failed" && block.status !== "completed");
     // Removing a preview above the reader shortens the page; hold the
     // paragraph being read instead of letting the browser scroll away.

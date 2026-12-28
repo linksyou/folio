@@ -2,7 +2,7 @@ import { readingTheme } from "../theme.js";
 
 // Keep every style within the shadow root. Dock beside the handle and clamp
 // the box in CSS so updating a counter never needs a synchronous height read.
-const css = readingTheme(".trigger, .badge, .panel") + `
+const css = readingTheme(".trigger, .panel") + `
   :host {
     all: initial;
     position: fixed !important; width: 40px !important; height: 40px !important;
@@ -36,17 +36,6 @@ const css = readingTheme(".trigger, .badge, .panel") + `
   .trigger[aria-busy="true"] { cursor: progress; }
   .trigger[aria-expanded="true"], .trigger:focus-visible { opacity: 1; }
   :host([data-dragging]) .trigger { cursor: grabbing; opacity: 1; }
-  .badge {
-    position: absolute; right: 46px; top: 3px; max-width: calc(100vw - 82px); overflow: hidden;
-    text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-variant-numeric: tabular-nums;
-    border-radius: 20px; min-height: 34px; background: var(--paper);
-    border: 1px solid var(--rule); box-shadow: var(--shadow);
-  }
-  :host([data-edge="left"]) .badge { right: auto; left: 46px; }
-  .trigger[data-status="running"] + .badge {
-    width: calc(24px + (var(--digits, 1) * 2 + 2) * 1ch);
-  }
-  .badge[data-problem="true"] { color: var(--error); background: var(--warning); }
   .panel {
     --gutter: 64px;
     position: fixed; width: min(252px, calc(100vw - var(--gutter) - 14px)); max-height: calc(100dvh - 28px);
@@ -59,7 +48,6 @@ const css = readingTheme(".trigger, .badge, .panel") + `
   :host([data-edge="left"]) .panel { right: auto; left: var(--gutter); }
   .heading { display: flex; gap: 8px; align-items: center; min-height: 34px; padding-right: 64px; }
   .heading strong { font: 700 22px/1 var(--book); letter-spacing: -.9px; }
-  .progress { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   .close, summary {
     position: absolute; top: 12px; width: 34px; height: 34px; min-height: 34px; border-radius: 50%;
     display: grid; place-items: center; color: var(--muted); padding: 0; background: transparent;
@@ -96,7 +84,6 @@ const css = readingTheme(".trigger, .badge, .panel") + `
     :host([data-edge="left"]:not([data-dragging])) .trigger { justify-items: start; }
     :host([data-edge="left"]) .trigger::before { transform: scaleX(-1); }
     .trigger:focus-visible { outline-offset: -2px; }
-    .trigger[data-status="running"] + .badge[data-problem="false"] { display: none; }
   }
   @media (max-width: 710px) and (pointer: coarse) {
     :host(:not([data-dragging])) { width: 40px !important; }
@@ -104,7 +91,6 @@ const css = readingTheme(".trigger, .badge, .panel") + `
   @media (max-width: 300px) {
     .panel { --gutter: 14px; }
     .trigger[aria-expanded="true"] { visibility: hidden; }
-    .heading:has(.progress:not([hidden])) strong { display: none; }
   }
   @media (hover:hover) and (pointer:fine) {
     .trigger:hover { opacity: 1; }
@@ -131,10 +117,9 @@ export function floatingView(root: ShadowRoot) {
         <circle cx="28.5" cy="34.9" r="4.2"/>
       </svg>
     </button>
-    <button class="badge" type="button" aria-controls="folio-panel" hidden></button>
     <section class="panel" id="folio-panel" role="region" aria-label="Folio 翻译状态" hidden>
       <div class="heading">
-        <strong>Folio</strong><span class="progress"></span>
+        <strong>Folio</strong>
         <button class="close" type="button" aria-label="关闭翻译面板">
           <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true">
             <path d="M5 5l10 10M15 5 5 15" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>

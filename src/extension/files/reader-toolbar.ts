@@ -7,7 +7,6 @@ interface Status {
   total: number;
   completed: number;
   revising?: number;
-  failed: number;
   edited: number;
   target?: TargetLanguage;
   firstMs?: number;
@@ -58,27 +57,18 @@ export function readerToolbar() {
     const done = !revising && s.total > 0 && s.completed === s.total;
     const translated = s.revising ?? s.completed;
     const captions = s.file.format === "srt" || s.file.format === "vtt";
-    const unit = captions ? "条" : "段";
-    const position = el("file-progress");
-    const amount = (revising ? "重译 " : "") + (s.attempted ? translated + " / " : "") + s.total + " " + unit;
-    announce(position, amount);
-    position.title = s.firstMs === undefined ? "" : `首${unit} ${s.firstMs} 毫秒`;
+    if (s.firstMs === undefined) delete progress.dataset.firstMs;
+    else progress.dataset.firstMs = String(s.firstMs);
     el("target").textContent = s.target ? LANGUAGES[s.target].label : "本机预览";
     const live = el("live-progress");
-    live.hidden = done || !!s.failed;
-    announce(live, s.attempted ? amount : el("target").textContent ?? "");
-    const failure = el("next-failed");
-    failure.hidden = !s.failed;
-    if (s.failed) {
-      el("failed-count").textContent = `${s.failed} ${unit}`;
-      failure.setAttribute("aria-label", failure.title = `${s.failed} ${unit}未译，查看下一处`);
-    }
+    live.hidden = s.attempted;
+    announce(live, s.attempted ? "" : el("target").textContent ?? "");
     el("term-open").hidden = s.opening || s.busy || !s.completed;
     el("edits").hidden = !s.edited;
-    el("edits").textContent = `已改 ${s.edited} ${unit}`;
+    el("edits").textContent = "查看修改";
     start.hidden = done;
     start.disabled = s.opening;
-    start.textContent = s.busy ? "停止" : s.failed ? "重试" : s.attempted ? "继续" : "翻译";
+    start.textContent = s.busy ? "停止" : s.attempted ? "继续" : "翻译";
     save.hidden = !done;
     el("download-partial").hidden = revising || done || !s.completed;
     el("download-text").hidden = revising || (!s.file.archive && !s.file.pdf) || !s.completed;
@@ -86,9 +76,8 @@ export function readerToolbar() {
     save.title = (s.bilingual ? "下载双语版" : "下载译文") + " · " + format;
     save.setAttribute("aria-label", save.title);
     el("polish-file").hidden = !done || !s.review || s.busy;
-    progress.hidden = done || !s.attempted;
-    progress.max = s.total;
-    progress.value = translated;
+    progress.hidden = done || !s.busy;
+    progress.value = s.total ? translated / s.total : 0;
     el("pair").hidden = !captions || s.playing;
     el("file-note").textContent = s.file.note || "";
     el("local-media").hidden = !s.playing;
