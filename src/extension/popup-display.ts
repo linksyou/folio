@@ -6,6 +6,7 @@ import { required } from "./ui.js";
 export function popupDisplay(error: (message?:string) => void) {
   const bilingual = required<HTMLInputElement>("bilingual");
   const only = required<HTMLInputElement>("translation-only");
+  const modes = only.closest<HTMLElement>("[role=radiogroup]")!;
   const choice = required<HTMLSelectElement>("style-choice");
   const sample = required("sample-type");
   let revision = 0;
@@ -22,6 +23,17 @@ export function popupDisplay(error: (message?:string) => void) {
     only.checked = !bilingual.checked;
     only.disabled = bilingual.disabled = false;
   }
+
+  // Native arrows can lose :focus-visible in WebKit, and a tap on the same
+  // radio can keep it in Chromium. Leave focus and selection to the browser.
+  modes.addEventListener("keydown", () => { modes.dataset.focus = "keyboard"; });
+  modes.addEventListener("pointerdown", () => {
+    // A tap need not focus the control. Do not suppress a later Tab entry.
+    if (modes.contains(document.activeElement)) modes.dataset.focus = "pointer";
+  });
+  modes.addEventListener("focusout", ({ relatedTarget }) => {
+    if (!(relatedTarget instanceof Node && modes.contains(relatedTarget))) delete modes.dataset.focus;
+  });
 
   // Keep native arrow-key focus through a save. The storage lock orders
   // writes; only the last one may reflect the stored value into the popup.

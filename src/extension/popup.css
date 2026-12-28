@@ -68,7 +68,7 @@ html, .popup { width: 360px; min-width: 360px; }
 .preset-control { position: relative; color: var(--muted); }
 .preset-control select { padding: 0 18px 0 34px; text-align: right; width: 104px; min-height: 36px; }
 .sample-type {
-  position: absolute; right: 62px; padding: 0 2px; width: 25px;
+  position: absolute; right: 62px; padding: 0 2px; min-width: 25px; white-space: nowrap;
   font: 500 16px/18px var(--text); letter-spacing: 0; pointer-events: none;
 }
 .sample-type[data-preset=border] { border-inline-start: 2px solid var(--accent); right: 50px; }

@@ -1,4 +1,6 @@
-# Folio 0.4.5 · 自动补译
+# Folio 0.4.6 · 阅读模式切换
+
+弹窗的「双语」「仅译文」和文件阅读器的三种读法，选中底色与文字居中对齐。键盘切换时，焦点框跟随当前选项。沿用 0.4.5 的自动补译。
 
 解压整个安装包，保留目录。在 Chrome 的 `chrome://extensions` 或 Edge 的 `edge://extensions` 打开开发者模式，点「加载已解压的扩展程序」，选择 `dist/extension`。
 
@@ -8,7 +10,7 @@
 
 **已有本机模型**　设置里点「本机直连」，填端口和模型 ID。只支持免密的 `http://127.0.0.1:端口/v1/chat/completions`。浏览器会询问是否允许访问 127.0.0.1，访问权限按主机授予，Folio 将模型请求限制在指定端口。模型服务由你在本机启动。
 
-**使用 ChatGPT 或其他 API**　在解压后的 `Folio-0.4.5` 目录打开终端，macOS 或 Linux 使用 Node.js 22.12 及以上版本。
+**使用 ChatGPT 或其他 API**　在解压后的 `Folio-0.4.6` 目录打开终端，macOS 或 Linux 使用 Node.js 22.12 及以上版本。
 
 ```bash
 node --version

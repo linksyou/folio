@@ -53,17 +53,24 @@ svg { fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: 
 .folio-mark::before { inset: 0; background: currentColor; mask: url(lettering.svg) center / contain no-repeat; }
 .folio-mark::after { top: 0; left: 66.58%; width: 7%; aspect-ratio: 1; border-radius: 50%; background: var(--accent); }
 /* Segmented choices: a quiet well with a raised pill behind the active item. */
-.proof-choices { position: relative; display: flex; --step: 68px; --choice: 0; padding: 3px; border-radius: 10px; background: var(--wash); }
+.proof-choices { position: relative; display: flex; --step: 68px; --choice: 0; --pad: 3px; padding: var(--pad); border-radius: 10px; background: var(--wash); }
+/* The well owns the padding. Every 100% translation must span one whole option. */
+.proof-choices::after, .proof-choices > :is(button, label) { width: var(--step); }
 .proof-choices::after {
-  content: ""; position: absolute; top: 3px; left: 3px; width: calc(var(--step) - 6px); height: calc(100% - 6px);
+  content: ""; position: absolute; inset: var(--pad) auto var(--pad) var(--pad);
   pointer-events: none; background: var(--paper); border-radius: 7px; box-shadow: 0 1px 2px #0000001a;
   transform: translate3d(calc(100% * var(--choice)), 0, 0); transition: transform .17s var(--ease);
 }
 .proof-choices > :is(button, label) {
-  position: relative; z-index: 1; width: var(--step); height: 32px; border: 0; padding: 0;
+  position: relative; z-index: 1; flex: none; height: 32px; border: 0; padding: 0;
   color: var(--muted); background: transparent; display: grid; place-items: center; font-weight: 500;
   -webkit-tap-highlight-color: transparent; border-radius: 7px;
 }
+.proof-choices :focus-visible, .proof-choices[data-focus=keyboard] :focus {
+  outline: 2px solid var(--accent); outline-offset: 0;
+}
+.proof-choices[data-focus=pointer] :focus { outline: none; }
+.proof-choices:is(:has(:focus-visible), [data-focus=keyboard]:focus-within)::after { transition: none; }
 .proof-choices > :is(button:active,label:active) { color: var(--accent); transform: none; }
 .proof-choices > :is([aria-pressed="true"], label:has(:checked)) { color: var(--ink); font-weight: 600; }
 @media (hover:hover) and (pointer:fine) {

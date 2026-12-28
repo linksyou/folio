@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
-import { chromium, webkit, type Browser } from "playwright";
+import { chromium, webkit, type Browser, type Locator } from "playwright";
 import { build } from "esbuild";
 import { checkBookLayout } from "./check-book-layout.js";
 import type { checkGeometry } from "./check-geometry.js";
@@ -28,6 +28,30 @@ const measurements: Record<string, ReturnType<typeof checkGeometry>> = {};
 const issues: string[] = [];
 const audits: Record<string, Awaited<ReturnType<typeof checkAccessibility>>> = {};
 const browsers: Record<string, string> = {};
+
+// The hit target can work even when the moving background falls behind it.
+// Measure the rendered edges, including the transform, with motion reduced.
+async function checkChoice(choice: Locator, keyboard = false) {
+  const { selected, maxError, focus } = await choice.evaluate(el => {
+    const group = el.closest(".proof-choices")!;
+    const well = group.getBoundingClientRect();
+    const hit = el.getBoundingClientRect();
+    const fill = getComputedStyle(group, "::after");
+    const left = well.left + parseFloat(fill.left) + new DOMMatrixReadOnly(fill.transform).m41;
+    const top = well.top + parseFloat(fill.top);
+    const style = getComputedStyle(el);
+    const ring = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+    return {
+      selected: el.matches(':checked, [aria-pressed="true"]'),
+      maxError: Math.max(Math.abs(left - hit.left), Math.abs(left + parseFloat(fill.width) - hit.right),
+        Math.abs(top - hit.top), Math.abs(top + parseFloat(fill.height) - hit.bottom)),
+      focus: document.activeElement === el && style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 2 &&
+        ring <= Math.min(hit.left - well.left, well.right - hit.right, hit.top - well.top, well.bottom - hit.bottom),
+    };
+  });
+  assert(selected && maxError <= .5, `${choice}: selected=${selected}, highlight off by ${maxError}px`);
+  if (keyboard) assert(focus, `${choice}: keyboard focus must stay visible inside the group`);
+}
 
 async function examine(browser: Browser, engine: string, width: number, colorScheme: "dark" | "light") {
   const output = resolve(out, engine);
@@ -148,7 +172,31 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
     await active.focus();
     await page.keyboard.press("ArrowLeft");
     assert.equal(await stored(),"bilingual");
-    assert(await page.getByRole("radio",{name:"双语"}).isChecked());
+    await checkChoice(page.getByRole("radio",{name:"双语"}), true);
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await stored(),"translation-only");
+    await checkChoice(active, true);
+    await active.tap();
+    assert.equal(await active.evaluate(el => getComputedStyle(el).outlineStyle), "none");
+    assert.equal(await stored(), "translation-only");
+    const sample = page.locator("#sample-type");
+    const preset = page.locator("#style-choice");
+    await preset.focus();
+    await active.tap();
+    await preset.focus();
+    // WebKit on macOS needs Option+Tab to include form controls such as radios.
+    await page.keyboard.press(engine === "webkit" && process.platform === "darwin" ? "Alt+Shift+Tab" : "Shift+Tab");
+    await checkChoice(active, true);
+    for (const style of ["plain", "underline", "background", "border"]) {
+      await preset.selectOption(style);
+      await page.locator(`#sample-type[data-preset="${style}"]`).waitFor();
+      const singleLine = await sample.evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth;
+      });
+      assert(singleLine, `Aa clipped or wrapped in ${style}`);
+    }
     await page.goto("https://folio.test/options.html");
     await page.locator("#custom-section").waitFor();
     await capture("settings");
@@ -173,6 +221,13 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
         assert(await page.locator(".sites-sheet").isHidden());
       }
       if (key === "appearance") {
+        for (const group of ["#display-mode", "#font-options"]) {
+          const buttons = page.locator(group + " button");
+          for (const button of [buttons.last(), buttons.first()]) {
+            await button.tap();
+            await checkChoice(button);
+          }
+        }
         await page.locator(".custom-colors summary").tap();
         await capture("colors");
       }
@@ -242,7 +297,13 @@ async function examine(browser: Browser, engine: string, width: number, colorSch
       assert(await rows.count() > 0);
       assert(await page.locator("#file-error").isHidden());
       if (width <= 920) await page.locator("#compact-mode").selectOption("translation-only");
-      else await page.locator("#translation-only").tap();
+      else {
+        await checkChoice(page.locator("#bilingual"));
+        await page.locator("#source-only").tap();
+        await checkChoice(page.locator("#source-only"));
+        await page.locator("#translation-only").tap();
+        await checkChoice(page.locator("#translation-only"));
+      }
       await capture(ext + "-partial");
       assert.equal(await page.locator("#columns").isVisible(), width > 920 && ext === "md");
       if (ext === "md") await page.goto("https://folio.test/reader.html");

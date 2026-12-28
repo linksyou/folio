@@ -232,7 +232,7 @@ details[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
 .style-sheet .slider-row + .slider-row { border-top: none; }
 .style-sheet .slider-row output { font-size: 14px; font-weight: 400; }
 .style-sheet .proof-choices { --step: clamp(64px, 5.6vw, 84px); font-size: 14px; background: var(--well); }
-.style-sheet .proof-choices::after { width: var(--step); background: var(--selected); }
+.style-sheet .proof-choices::after { background: var(--selected); }
 .style-sheet .proof-choices > button { min-height: 34px; }
 #display-mode:has([data-mode="translation-only"][aria-pressed="true"]) { --choice: 1; }
 #swatches { display: flex; justify-content: flex-end; margin-inline-end: -8px; }

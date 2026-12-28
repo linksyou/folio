@@ -146,6 +146,19 @@ try {
     assert.equal(prompts.length, 1);
     await waitFor("#start[data-action=restore]");
     states.done = await captureToolbar(browser, options, "done");
+    await click("#translation-only");
+    await web.locator(".folio-translation[data-folio-single]").waitFor();
+    assert(!(await web.locator("article").innerText()).includes(text));
+    await options.waitForFunction(() => {
+      const popup = chrome.extension.getViews({ type: "popup" })[0].document;
+      return popup.querySelector("#translation-only:checked") &&
+        !popup.querySelector(".segments")!.getAnimations({ subtree: true }).length;
+    });
+    states.only = await captureToolbar(browser, options, "only");
+    await click("#bilingual");
+    await web.waitForFunction(source => document.body.innerText.includes(source), text);
+    assert.equal(await translation.innerText(), result);
+    assert.equal(prompts.length, 1, "Switching display modes must reuse the translation");
     await click("#start");
     await translation.waitFor({ state: "detached" });
     await waitFor("#start[data-action=start]");
