@@ -2,7 +2,7 @@
 
 网页、文件和视频字幕的双语阅读扩展。可用本机免密模型、OpenAI 兼容 API，或登录 ChatGPT。支持 Chrome 和 Edge。
 
-**[下载 Folio 0.4.2 · 设置修订版](https://github.com/linksyou/folio/releases/download/v0.4.2/Folio-0.4.2.zip)**　[版本说明](https://github.com/linksyou/folio/releases/tag/v0.4.2) · [安装与更新](docs/TRY.md) · [隐私与格式](docs/READING.md)
+**[下载 Folio 0.4.6 · 阅读模式切换](https://github.com/linksyou/folio/releases/download/v0.4.6/Folio-0.4.6.zip)**　[版本说明](https://github.com/linksyou/folio/releases/tag/v0.4.6) · [安装与更新](docs/TRY.md) · [隐私与格式](docs/READING.md)
 
 在「设置 → 模型」里，从上往下选服务、模型和翻译语言。改动后点「保存」，需要实际调用模型检查连接时再点「保存并测试」。
 
@@ -10,15 +10,15 @@
 
 文件默认上下双语阅读。校对时点查找旁的分栏图标，左边看原文，右边改译文。再点一次就回到上下。切换时保留当前段和正在编辑的文字，无需重新翻译。
 
-本地 0.4.6 修复了弹窗和文件阅读器中选中底色偏左的问题。键盘切换时，焦点框与当前选项对齐。
+0.4.6 修复了弹窗和文件阅读器中选中底色偏左的问题。用键盘切换时，焦点框与当前选项对齐。用鼠标点击或轻触时，只显示选中底色。
 
-沿用 0.4.5 的[自动补译](docs/FAILURE-RECOVERY.md)。网页和文件里不再显示工作队列、失败段数或重试按钮。短暂断网后，Folio 会继续处理未完成的内容。点停止可以取消等待，已经译好的内容会保留。
+网页和文件支持[自动补译](docs/FAILURE-RECOVERY.md)。短暂断网后，Folio 会在后台重试，阅读时不再显示失败段数或逐段重试按钮。点停止可以取消等待，已经译好的内容会保留。
 
-本版也包含[视频字幕修复](docs/READING.md#字幕)。在 YouTube 观看页打开「字幕」，可以关闭弹窗继续看。若 YouTube 自动选了中文，点「选原文」切回视频原声语言。上面的 GitHub 下载仍为 0.4.2。
+在 YouTube 观看页打开[字幕](docs/READING.md#字幕)，关闭弹窗后可以继续看。若 YouTube 自动选了中文，点「选原文」切回视频原声语言。没有可读的字幕轨时，Folio 会尝试读取公开视频文稿。也可以载入自己的 SRT 或 VTT 字幕。
 
 ## 安装
 
-下载上方的 `Folio-0.4.2.zip`，完整解压到准备长期保留的目录。在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，指向解压后的 `dist/extension`。
+下载上方的 `Folio-0.4.6.zip`，完整解压到准备长期保留的目录。在 Chrome 或 Edge 的扩展管理页打开开发者模式，选择「加载已解压的扩展程序」，指向解压后的 `dist/extension`。
 
 已有旧版时，先保存校对稿，再[按原路径升级](docs/TRY.md#升级切回与卸载)。如果使用辅助程序，请一同更新。
 
