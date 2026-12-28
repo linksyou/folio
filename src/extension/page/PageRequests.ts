@@ -2,11 +2,27 @@ import { AppError, publicError } from "../../shared/errors.js";
 import type { Result, TextBlock, Translation, TranslationPriority } from "../../shared/protocol.js";
 import type { TranslationContext } from "../../shared/translation-context.js";
 import { isContentError, retryDelay, waitForRetry } from "../translation-retry.js";
-import { preservesProtectedText } from "../../shared/protected-text.js";
+import { preservesWebLayout, PROTECTED_TOKEN } from "../../shared/protected-text.js";
+import { retryAtSentence } from "../../shared/split-text.js";
 import { inlineLayout } from "./inline.js";
 import type { Batch, Chunk } from "./batches.js";
 import type { PageSession } from "./PageSession.js";
 import type { PageOutput } from "./PageOutput.js";
+
+// Some models repeat the exact same malformed link on a whole paragraph.
+// A retry can use smaller sentences only if neither side splits a wrapper.
+// Reuse the regular chunk scheduler, final layout check and cancellation.
+function splitRejectedLink(chunk: Chunk): boolean {
+  const { block, text } = chunk;
+  const plan = block.range.inline;
+  if (block.chunks.length !== 1 || !inlineLayout(text, plan)?.includes("(")) return false;
+  const parts = retryAtSentence(text);
+  if (parts.length < 2 || parts.some(part => part.search(PROTECTED_TOKEN) >= 0 && !inlineLayout(part, plan))) return false;
+  block.chunks = parts.map((part, index) => ({
+    block, text: part, index, id: chunk.id + ".part" + index, retries: chunk.retries,
+  }));
+  return true;
+}
 
 export interface ActiveBatch {
   batch: Batch;
@@ -103,7 +119,11 @@ export class PageRequests {
   ): Promise<{ result: Result<PageTranslation[]>; aborted: boolean; retry?: boolean }> {
     const active: ActiveBatch = { batch, generation, jobId, controller: new AbortController(), pending: new Map() };
     const { signal } = active.controller;
-    const expected = new Map(batch.chunks.map((chunk) => [chunk.id, chunk]));
+    const blocks = batch.chunks.map(({ id, text, block }) => {
+      const layout = inlineLayout(text, block.range.inline);
+      return layout ? { id, text, layout } : { id, text };
+    });
+    const expected = new Map(batch.chunks.map((chunk, i) => [chunk.id, { chunk, layout: blocks[i].layout }]));
     this.active.add(active);
     let onAbort!: () => void;
     const cancelled = new Promise<Result<Translation[]>>((resolve) => {
@@ -117,10 +137,7 @@ export class PageRequests {
     const send = async (): Promise<Result<PageTranslation[]>> => {
       let receiving = true;
       const request = this.transport.translate(
-        jobId, settingsRevision, batch.chunks.map(({ id, text, block }) => {
-          const layout = inlineLayout(text, block.range.inline);
-          return layout ? { id, text, layout } : { id, text };
-        }),
+        jobId, settingsRevision, blocks,
         {
           signal,
           lookupOnly: batch.lookupOnly,
@@ -129,7 +146,7 @@ export class PageRequests {
           onProgress: (translations) => {
             if (!receiving || !this.active.has(active) || !current()) return;
             for (const {id, text} of translations) {
-              const chunk = expected.get(id);
+              const chunk = expected.get(id)?.chunk;
               if (chunk && typeof text === "string" && text) active.pending.set(chunk, text);
             }
             if (active.pending.size) this.schedulePreview(active);
@@ -145,8 +162,11 @@ export class PageRequests {
       if (!result.ok || (batch.lookupOnly && !result.result.length)) return result;
       const items = result.result;
       if (items.length !== expected.size || new Set(items.map(t => t.id)).size !== items.length ||
-          items.some(t => !expected.has(t.id) || typeof t.text !== "string" || !t.text.trim() ||
-            !preservesProtectedText(expected.get(t.id)!.text, t.text))) {
+          items.some(item => {
+            const source = expected.get(item.id);
+            return !source || typeof item.text !== "string" || !item.text.trim() ||
+              !preservesWebLayout(source.chunk.text, item.text, source.layout);
+          })) {
         return { ok: false, error: { code: "INVALID_RESPONSE", message: "译文不完整" } };
       }
       return result;
@@ -173,7 +193,9 @@ export class PageRequests {
           chunk.retries = retries;
           if (isolate) chunk.block.retryAlone = true;
         }
-        if (isolate) return { result, aborted: false, retry: true };
+        if (isolate || (result.error.code === "INVALID_RESPONSE" && splitRejectedLink(batch.chunks[0]))) {
+          return { result, aborted: false, retry: true };
+        }
       }
     } finally {
       signal.removeEventListener("abort", onAbort);

@@ -157,3 +157,57 @@ test("a later file chunk gets its own chance to recover, and old streams cannot 
   assert.deepEqual(displayed, ["前半段。后半段。"]);
   assert.equal(completed.get(0), "前半段。后半段。");
 });
+
+test("a missing link label can recover in balanced sentences without replacing the source link", async () => {
+  const dom = new JSDOM('<article><p>We leave the village early to avoid the midday sun. See the <a href="/route">trail map</a> before setting out.</p></article>',
+    { url: "https://folio.test/story", pretendToBeVisual: true });
+  const source = dom.window.document.querySelector("a");
+  const sent: string[] = [];
+  const engine = new PageTranslator(dom.window.document, {
+    async translate(_job, _revision, [{ id, text }]) {
+      sent.push(text);
+      const pair = text.match(/⟪FOLIO:\d+⟫/gu) ?? [];
+      if (text.includes("village") && pair.length) {
+        // All markers survived, but their label did not. This must not commit.
+        return { ok: true, result: [{ id, text: "残缺的内容。" + pair.join("") }] };
+      }
+      return { ok: true, result: [{ id, text: pair.length
+        ? "出发前先看看" + pair[0] + "步道地图" + pair[1] + "。" : "我们一早离村。" }] };
+    },
+    async cancel() {},
+  });
+  try {
+    engine.handle("start", "job", "revision");
+    await engine.whenIdle();
+    assert.equal(sent.length, 3);
+    assert.deepEqual(sent.slice(1).map(t => t.includes("FOLIO")).sort(), [false, true]);
+    assert(sent.every(t => !t.includes("/route")));
+    const output = dom.window.document.querySelector(".folio-translation");
+    assert.equal(output?.textContent, "我们一早离村。出发前先看看步道地图。");
+    assert.equal(output.querySelector("a")?.href, "https://folio.test/route");
+    assert.equal(output.querySelector("a")?.textContent, "步道地图");
+    engine.handle("restore");
+    assert.equal(dom.window.document.querySelector("a"), source);
+  } finally { engine.dispose(); dom.window.close(); }
+});
+
+test("a sentence boundary inside one link must never split its markers", async () => {
+  const dom = new JSDOM('<article><p>Read <a href="/book">The First Chapter. Then Read the Second</a> today.</p></article>',
+    { url: "https://folio.test/story", pretendToBeVisual: true });
+  const sent: string[] = [];
+  const engine = new PageTranslator(dom.window.document, {
+    async translate(_job, _revision, [{ text }]) {
+      sent.push(text);
+      return { ok: false, error: { code: "INVALID_RESPONSE", message: "bad link" } };
+    },
+    async cancel() {},
+  });
+  try {
+    engine.handle("start", "job", "revision");
+    await engine.whenIdle();
+    assert.equal(sent.length, 2);
+    assert.equal(sent[0], sent[1]);
+    assert.equal(dom.window.document.querySelector(".folio-translation"), null);
+    assert.equal(dom.window.document.querySelector("a")?.textContent, "The First Chapter. Then Read the Second");
+  } finally { engine.dispose(); dom.window.close(); }
+});

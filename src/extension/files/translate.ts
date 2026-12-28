@@ -3,10 +3,10 @@ import { AppError, publicError } from "../../shared/errors.js";
 import { pageError, settingsAction } from "../../shared/page-feedback.js";
 import { independentMath, preservesLayout, preservesProtectedText, PROTECTED_TOKEN } from "../../shared/protected-text.js";
 import type { Translation } from "../../shared/protocol.js";
-import { chunkSeparator } from "../../shared/split-text.js";
+import { chunkSeparator, retryAtSentence } from "../../shared/split-text.js";
 import { RenderBudget, yieldToBrowser } from "../render-budget.js";
 import { isConnectionError, isContentError, retryDelay, waitForRetry } from "../translation-retry.js";
-import { fileQueue, retryAtSentence, type FileRun, type Work } from "./file-queue.js";
+import { fileQueue, type FileRun, type Work } from "./file-queue.js";
 import type { ReadingSession } from "../reading-channel.js";
 import type { ReadingFile } from "./document.js";
 

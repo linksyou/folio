@@ -1,5 +1,5 @@
 import { authorYearList } from "./citations.js";
-import { abbreviatedPeriod } from "./sentence.js";
+import { abbreviatedPeriod, sentenceEnds } from "./sentence.js";
 import { PROTECTED_TOKEN } from "./protected-text.js";
 
 const longestMarker = "⟪FOLIO:1234567890⟫".length;
@@ -51,6 +51,19 @@ export function splitText(text: string, limit = 1_500): string[] {
   }
   if (rest) parts.push(rest);
   return parts.filter(Boolean);
+}
+
+// Repeating a rejected request verbatim often repeats the same omission.
+// Keep the original chunk intact unless a sentence break leaves prose on both sides.
+export function retryAtSentence(text: string) {
+  const middle = text.length / 2;
+  let cut = 0;
+  for (const end of sentenceEnds(text)) {
+    if (Math.abs(end - middle) < Math.abs(cut - middle)) cut = end;
+  }
+  if (!cut) return [text];
+  const parts = [text.slice(0, cut), text.slice(cut).trimStart()];
+  return parts.every(part => /\p{L}/u.test(part.replace(PROTECTED_TOKEN, ""))) ? parts : [text];
 }
 
 export function chunkSeparator(target: string) {

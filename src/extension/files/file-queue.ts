@@ -3,8 +3,7 @@ import { sameSection } from "./file-context.js";
 import { yieldToBrowser } from "../render-budget.js";
 import type { TargetLanguage } from "../../shared/languages.js";
 import type { PublicError } from "../../shared/protocol.js";
-import { sentenceEnds } from "../../shared/sentence.js";
-import { splitText } from "../../shared/split-text.js";
+import { retryAtSentence, splitText } from "../../shared/split-text.js";
 import { independentMath, PROTECTED_TOKEN } from "../../shared/protected-text.js";
 import { bindMathUnits } from "./math-units.js";
 import { isAlreadyTargetLanguage } from "../page/language.js";
@@ -21,19 +20,6 @@ export interface FileRun {
   only?: number;
   polish?: boolean;
   update(index: number, text: string, state: "preview" | "done" | "failed" | "skipped", error?: PublicError): void;
-}
-
-// Repeating a rejected request verbatim often repeats the same omission.
-// Keep the original chunk intact unless a sentence break leaves prose on both sides.
-export function retryAtSentence(text: string) {
-  const middle = text.length / 2;
-  let cut = 0;
-  for (const end of sentenceEnds(text)) {
-    if (Math.abs(end - middle) < Math.abs(cut - middle)) cut = end;
-  }
-  if (!cut) return [text];
-  const parts = [text.slice(0, cut), text.slice(cut).trimStart()];
-  return parts.every(part => /\p{L}/u.test(part.replace(PROTECTED_TOKEN, ""))) ? parts : [text];
 }
 
 export interface Work {
